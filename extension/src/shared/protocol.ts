@@ -66,7 +66,7 @@ export interface OpenedFile {
 }
 
 /** Separate engine connections for one view, so paging never waits behind a slow query */
-export type Lane = 'main' | 'peek' | 'page' | 'profile' | 'chart' | 'diff' | 'describe' | 'meta' | 'export';
+export type Lane = 'main' | 'filter' | 'peek' | 'page' | 'profile' | 'chart' | 'diff' | 'describe' | 'meta' | 'export';
 
 export type ViewMessage =
     | { type: 'ready' }
