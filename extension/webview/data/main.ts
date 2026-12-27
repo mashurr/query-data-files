@@ -1,18 +1,20 @@
 // The table view: a SQL bar over a virtual grid. Clicks in the grid (sort, filter,
 // hide) become SQL in the bar, so the query on screen is always the one that ran.
 
+import { tablePath } from '../../src/shared/names';
 import { Column, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
 import { formatCount, formatMs, h } from '../shared/dom';
 import { showMenu } from '../shared/menu';
 import { ProgressBar } from '../shared/progress';
-import { cancel, engine, loadState, onHostMessage, post, saveState } from '../shared/rpc';
+import { cancel, engine, loadState, onHostMessage, post, saveState, workspaceFiles } from '../shared/rpc';
 import { SqlEditor } from '../shared/sqlEditor';
-import { trimStatement, valueLiteral } from '../shared/sqltext';
+import { SuggestBox } from '../shared/suggestBox';
+import { ident, literal, trimStatement, valueLiteral } from '../shared/sqltext';
 import { Decoded, decode, formatValue } from '../shared/values';
 import { ChartSettings, ChartView, Pick } from './chart';
 import { DiffView } from './diff';
 import { CellRef, Grid, PAGE_ROWS } from './grid';
-import { Profile, computeProfiles, resultTable } from './profile';
+import { Profile, computeProfiles, kindOf, resultTable } from './profile';
 import { Filter, Refinements, compose, describe, noRefinements } from './refine';
 
 const DEFAULT_SQL = 'SELECT * FROM this';
@@ -53,6 +55,9 @@ class App {
     private view: View = 'table';
     private chartSettings: ChartSettings = { type: 'auto' };
     private profiles: (Profile | undefined)[] = [];
+    /** Columns of `this`, whatever the query on screen selects */
+    private fileColumns: Column[] = [];
+    private readonly described = new Map<string, Promise<Column[]>>();
 
     private readonly title = h('span', { className: 'title' });
     private readonly picker = h('select', { className: 'picker', 'aria-label': 'Table' });
@@ -92,6 +97,13 @@ class App {
         );
         this.diff = new DiffView(this.diffHost, () => this.stopComparing(), text => this.showProblem(text));
         this.chart = new ChartView(this.chartHost, settings => this.setChart(settings), pick => this.pick(pick));
+        new SuggestBox(this.editor, {
+            tables: () => this.kind === 'file' ? ['this', ...this.attachedTables()] : [],
+            columns: () => this.fileColumns,
+            files: workspaceFiles,
+            describe: ref => this.describe(ref),
+            values: (column, start) => this.valuesOf(column, start),
+        });
         this.renderTabs();
         this.picker.hidden = true;
         this.grid = new Grid(this.gridHost, {
@@ -187,6 +199,9 @@ class App {
         const current = file?.format === 'xlsx' ? file.sheet : file?.table;
         this.picker.hidden = !options || options.length < 2;
         this.picker.setAttribute('aria-label', file?.format === 'xlsx' ? 'Sheet' : 'Table');
+        this.described.clear();
+        // `this` belongs to the main connection
+        void engine('main', 'describe', { sql: 'SELECT * FROM this' }).then(r => { if (r.ok) { this.fileColumns = r.result.columns as Column[]; } });
         this.picker.replaceChildren(...(options ?? []).map(o => h('option', { value: o, text: o })));
         if (current) { this.picker.value = current; }
         this.renderNotice();
@@ -208,6 +223,31 @@ class App {
     private async loadRejects() {
         const reply = await engine('main', 'rejects', { limit: 50 });
         if (reply.ok) { this.renderNotice(reply.result as unknown as Rejects); }
+    }
+
+    /** Tables of an open database, as the query names them */
+    private attachedTables(): string[] {
+        const { alias, tables } = this.file ?? {};
+        return alias && tables ? tables.map(t => [alias, ...tablePath(t)].map(ident).join('.')) : [];
+    }
+
+    private describe(ref: string): Promise<Column[]> {
+        let columns = this.described.get(ref);
+        if (!columns) {
+            columns = engine('describe', 'describe', { sql: `SELECT * FROM ${ref}` }).then(r => r.ok ? r.result.columns as Column[] : []);
+            this.described.set(ref, columns);
+        }
+        return columns;
+    }
+
+    /** Values of a text column in the current result, the most frequent first */
+    private async valuesOf(name: string, start: string): Promise<string[]> {
+        const result = this.shown?.result;
+        const column = result?.columns.find(c => c.name.toLowerCase() === name.toLowerCase());
+        if (!result?.name || result.direct || !column || kindOf(column.type) !== 'text') { return []; }
+        const c = `${ident(column.name)}::VARCHAR`;
+        const reply = await engine('describe', 'rows', { sql: `SELECT ${c} FROM ${resultTable(result.name)} WHERE starts_with(lower(${c}), ${literal(start.toLowerCase())}) AND length(${c}) < 200 GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 20` });
+        return reply.ok ? decode(reply.body).columns[0].map(String) : [];
     }
 
     private showProblem(text: string) {

@@ -60,6 +60,8 @@ export type ViewMessage =
     | { type: 'copy'; text: string; what: string }
     | { type: 'newFlow' }
     | { type: 'compare' }
+    /** The workspace's data files, for suggestions */
+    | { type: 'files'; rid: number }
     | { type: 'error'; message: string };
 
 export interface ViewInit {
@@ -75,6 +77,7 @@ export interface ViewInit {
 export type HostMessage =
     | ViewInit
     | { type: 'reply'; rid: number; reply: EngineReply }
+    | { type: 'files'; rid: number; files: string[] }
     | { type: 'opened'; file?: OpenedFile; problem?: string }
     | { type: 'reset' }
     | { type: 'run'; sql: string }

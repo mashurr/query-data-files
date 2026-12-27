@@ -103,6 +103,31 @@ select {
 .sql-editor textarea.sql::selection { color: var(--vscode-editor-selectionForeground, var(--vscode-input-foreground)); background: var(--vscode-editor-selectionBackground); }
 .sql-editor textarea.sql::placeholder { color: var(--vscode-input-placeholderForeground); }
 .sql-layer { position: absolute; top: 1px; left: 1px; overflow: hidden; color: var(--vscode-input-foreground); }
+
+.suggest {
+    position: absolute;
+    z-index: 15;
+    width: max-content;
+    min-width: 220px;
+    max-width: min(460px, 100%);
+    background: var(--vscode-editorSuggestWidget-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-editorSuggestWidget-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-widget-border, transparent));
+    border-radius: 3px;
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+}
+.suggest-list { max-height: 200px; overflow-y: auto; }
+.suggest-list [role=option] { display: flex; justify-content: space-between; gap: 16px; padding: 1px 8px; line-height: 20px; cursor: pointer; }
+.suggest-list .label { font-family: var(--vscode-editor-font-family, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest-list .detail { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: 0.75; }
+.suggest-list [role=option]:hover { background: var(--vscode-list-hoverBackground); }
+.suggest-list [aria-selected=true] {
+    background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground));
+    color: var(--vscode-editorSuggestWidget-selectedForeground, inherit);
+    outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+    outline-offset: -1px;
+}
+.suggest-help { padding: 3px 8px; max-width: 460px; font-size: 11.5px; border-top: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-widget-border, transparent)); color: var(--vscode-descriptionForeground); }
 .sql-keyword { color: var(--vscode-textLink-foreground); }
 .sql-string { color: var(--vscode-debugTokenExpression-string, inherit); }
 .sql-number { color: var(--vscode-debugTokenExpression-number, inherit); }
