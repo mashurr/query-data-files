@@ -11,7 +11,7 @@ export function literal(text: string): string {
 
 /** A SQL literal equal to a value read back from a result, or undefined for nested values */
 export function valueLiteral(value: unknown, type: DataType, duckType: string): string | undefined {
-    if (value === null || value === undefined) { return undefined; }
+    if (value === null || value === undefined || duckType.includes('VARIANT')) { return undefined; }
     switch (type.typeId) {
         case Type.Int: case Type.Float: case Type.Decimal: {
             const text = formatValue(value, type);

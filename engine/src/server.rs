@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 
 use crate::protocol::{Frame, read_frame, write_frame};
 use crate::sql::{
-    check_user_statement, extension_list, ident, literal, safe_name, table_label, trim_statement,
+    check_user_statement, extension_list, ident, json_type, literal, safe_name, table_label,
+    trim_statement,
 };
 use crate::xlsx;
 
@@ -677,6 +678,35 @@ fn describe(conn: &Connection, table: &str) -> Result<Vec<Value>, Failure> {
 /// Executes `sql` and encodes up to `limit` rows as one Arrow IPC stream.
 /// Returns the schema, the bytes, the row count and whether rows were cut off.
 fn arrow_ipc(
+    conn: &Connection,
+    sql: &str,
+    limit: usize,
+) -> Result<(SchemaRef, Vec<u8>, usize, bool), Failure> {
+    match arrow_stream(conn, sql, limit) {
+        Err(e) if e.message.contains("decoding Variant columns") => {
+            arrow_stream(conn, &variants_as_json(conn, sql)?, limit)
+        }
+        result => result,
+    }
+}
+
+/// Arrow has no VARIANT, so those values travel as JSON, also inside lists and structs
+fn variants_as_json(conn: &Connection, sql: &str) -> Result<String, Failure> {
+    let casts: Vec<String> = describe(conn, &format!("({sql}\n)"))?
+        .iter()
+        .filter_map(|c| {
+            let name = ident(c["name"].as_str()?);
+            let json = json_type(c["type"].as_str()?)?;
+            Some(format!("{name}::{json} AS {name}"))
+        })
+        .collect();
+    Ok(format!(
+        "SELECT * REPLACE ({}) FROM ({sql}\n)",
+        casts.join(", ")
+    ))
+}
+
+fn arrow_stream(
     conn: &Connection,
     sql: &str,
     limit: usize,
