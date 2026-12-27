@@ -445,6 +445,29 @@ select {
 .filter-note { min-height: 16px; margin-top: 4px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
 .filter-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
+/* Find column */
+.finder {
+    width: 150px;
+    padding: 3px 8px;
+    font: inherit;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+    border-radius: 2px;
+}
+.finder:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.finder::placeholder { color: var(--vscode-input-placeholderForeground); }
+.finder-panel { width: 320px; }
+.finder-panel .filter-note { padding: 2px 12px 3px; }
+.finder-list { max-height: 260px; overflow-y: auto; }
+.found { display: flex; align-items: center; gap: 7px; padding: 2px 12px; line-height: 19px; cursor: pointer; }
+.found:hover { background: var(--vscode-list-hoverBackground); }
+.found[aria-selected=true] { background: var(--vscode-list-inactiveSelectionBackground); outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
+.found input { margin: 0; accent-color: var(--vscode-button-background); }
+.found .value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found .count { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.found.hidden-column .value { color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground)); }
+
 /* View tabs */
 .tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .tabs button {
