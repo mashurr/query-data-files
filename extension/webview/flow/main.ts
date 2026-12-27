@@ -13,6 +13,7 @@ import { ProgressBar } from '../shared/progress';
 import { cancel, engine, onRawMessage, postRaw } from '../shared/rpc';
 import { decode, Decoded } from '../shared/values';
 import { ChartSettings, ChartView } from '../data/chart';
+import { copyCells } from '../data/clipboard';
 import { Grid, PAGE_ROWS } from '../data/grid';
 import { Profile, computeProfiles, resultTable } from '../data/profile';
 import { Canvas, CanvasNode, Edge, NODE_H, NODE_W } from './canvas';
@@ -115,6 +116,10 @@ class FlowApp {
             copyCell: cell => {
                 const shown = this.shownPreview();
                 if (shown) { post({ type: 'copy', text: String(cell.value ?? ''), what: 'the value' }); }
+            },
+            copyCells: range => {
+                const shown = this.shownPreview();
+                if (shown) { void copyCells(this.grid, range, shown.result.columns, shown.first.types, false); }
             },
         });
         this.chart = new ChartView(this.previewChart, settings => this.chartChanged(settings), () => undefined);

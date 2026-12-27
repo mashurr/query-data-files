@@ -44,7 +44,7 @@ const HEAT_X = 64;
 const HEAT_Y = 40;
 const HIST_BINS = 40;
 
-const isIdLike = (name: string) => /(^id$|_id$|^id_)/i.test(name);
+export const isIdLike = (name: string) => /(^id$|_id$|^id_)/i.test(name);
 
 function categoryLike(c: Column, profile: Profile | undefined): boolean {
     const kind = kindOf(c.type);
