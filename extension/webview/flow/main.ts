@@ -7,6 +7,7 @@ import {
     formatOfName, newId, parseFlow, serializeFlow, upstream,
 } from '../../src/shared/flow';
 import { formatCount, formatMs, h } from '../shared/dom';
+import { sqlBlock } from '../shared/highlight';
 import { showMenu } from '../shared/menu';
 import { ProgressBar } from '../shared/progress';
 import { cancel, engine, onRawMessage, postRaw } from '../shared/rpc';
@@ -694,7 +695,7 @@ class FlowApp {
             }
             return;
         }
-        this.previewSql.replaceChildren(h('pre', { text: this.compiledSelected() ?? '' }));
+        this.previewSql.replaceChildren(sqlBlock(this.compiledSelected() ?? ''));
         if (this.previewTab === 'sql') {
             this.previewHead.textContent = `SQL for ${step.id} and every step before it`;
             return;
