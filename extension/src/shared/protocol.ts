@@ -29,6 +29,15 @@ export interface QueryResult {
 
 export type Format = 'csv' | 'tsv' | 'parquet' | 'json' | 'xlsx' | 'sqlite' | 'duckdb';
 
+/** A query that ran on a file */
+export interface HistoryEntry {
+    sql: string;
+    rows: number;
+    ms: number;
+    /** The typed query, when `sql` adds sorting or filters picked in the table */
+    base?: string;
+}
+
 /** What the engine opened as `this` */
 export interface OpenedFile {
     name: string;
@@ -60,6 +69,8 @@ export type ViewMessage =
     | { type: 'copy'; text: string; what: string }
     | { type: 'newFlow' }
     | { type: 'compare' }
+    /** A query finished; it joins the file's history */
+    | { type: 'ran'; entry: HistoryEntry }
     /** The workspace's data files, for suggestions */
     | { type: 'files'; rid: number }
     | { type: 'error'; message: string };
@@ -70,6 +81,8 @@ export interface ViewInit {
     title: string;
     file?: OpenedFile;
     sql: string;
+    /** Queries that ran on this file before, the latest first */
+    history?: HistoryEntry[];
     /** Set when the file couldn't be opened */
     problem?: string;
 }

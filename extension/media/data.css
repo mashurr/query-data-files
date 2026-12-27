@@ -342,6 +342,12 @@ select {
     color: var(--vscode-menu-selectionForeground, inherit);
     outline: none;
 }
+.menu:has(.detail) { max-width: min(640px, calc(100vw - 8px)); max-height: 60vh; overflow-y: auto; }
+.menu button:has(.detail) { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.menu .label { overflow: hidden; text-overflow: ellipsis; }
+.menu .code { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+.menu .detail { flex: none; font-size: 11.5px; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.menu .heading { padding: 3px 20px 5px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
 .menu .separator { height: 1px; margin: 4px 0; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border)); }
 
 /* View tabs */
