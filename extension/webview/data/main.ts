@@ -26,6 +26,12 @@ interface Saved {
     chart?: ChartSettings;
 }
 
+/** Lines of the file that don't fit the table */
+interface Rejects {
+    total: number;
+    lines: { line: number; text: string | null; why: string | null }[];
+}
+
 interface Shown {
     result: QueryResult;
     types: Decoded['types'];
@@ -56,6 +62,8 @@ class App {
     private readonly status = h('span', { className: 'status', role: 'status', 'aria-live': 'polite' });
     private readonly chips = h('div', { className: 'chips' });
     private readonly message = h('div', { className: 'message', hidden: true });
+    /** How the file had to be read, e.g. lines that were left out */
+    private readonly notice = h('div', { className: 'notice', role: 'status', hidden: true });
     private readonly tabs = h('div', { className: 'tabs', role: 'tablist', 'aria-label': 'View' });
     private readonly gridHost = h('div', { className: 'content', role: 'tabpanel' });
     private readonly chartHost = h('div', { className: 'content', role: 'tabpanel', hidden: true });
@@ -70,6 +78,7 @@ class App {
             h('div', { className: 'sqlbar' }, this.sqlBox, h('div', { className: 'run' }, this.runButton, this.status)),
             this.chips,
             this.message,
+            this.notice,
             this.tabs,
             this.gridHost,
             this.chartHost,
@@ -174,6 +183,25 @@ class App {
         this.picker.setAttribute('aria-label', file?.format === 'xlsx' ? 'Sheet' : 'Table');
         this.picker.replaceChildren(...(options ?? []).map(o => h('option', { value: o, text: o })));
         if (current) { this.picker.value = current; }
+        this.renderNotice();
+    }
+
+    private renderNotice(rejects?: Rejects) {
+        const notes: (string | HTMLElement)[] = [...this.file?.notes ?? []];
+        if (rejects?.total) {
+            const { total, lines } = rejects;
+            const list = h('pre', { text: lines.map(l => `${formatCount(l.line)}: ${l.text ?? ''}`).join('\n') + (total > lines.length ? `\n… and ${formatCount(total - lines.length)} more` : '') });
+            notes.push(h('details', {}, h('summary', { text: `${formatCount(total)} line${total === 1 ? ' doesn\'t' : 's don\'t'} fit the table and ${total === 1 ? 'is' : 'are'} left out.` }), list));
+        }
+        const close = h('button', { className: 'link', title: 'Hide this note', 'aria-label': 'Hide this note', text: '×' });
+        close.addEventListener('click', () => { this.notice.hidden = true; });
+        this.notice.replaceChildren(h('div', {}, ...notes.map(n => typeof n === 'string' ? h('div', { text: n }) : n)), close);
+        this.notice.hidden = !notes.length;
+    }
+
+    private async loadRejects() {
+        const reply = await engine('main', 'rejects', { limit: 50 });
+        if (reply.ok) { this.renderNotice(reply.result as unknown as Rejects); }
     }
 
     private showProblem(text: string) {
@@ -317,6 +345,7 @@ class App {
         this.meta.textContent = `${formatCount(result.rows)} row${result.rows === 1 ? '' : 's'} · ${formatCount(result.columns.length)} column${result.columns.length === 1 ? '' : 's'}`;
         this.status.textContent = `${formatMs(result.ms)}${result.truncated ? ` · first ${formatCount(decoded.rows)} rows shown` : ''}`;
         this.exportButton.disabled = result.direct;
+        if (this.file?.skipsLines) { void this.loadRejects(); }
 
         this.profiles = [];
         if (!sameColumns) { this.chartSettings = { type: 'auto' }; }

@@ -1,4 +1,5 @@
 mod protocol;
+mod repair;
 mod server;
 mod sql;
 mod xlsx;

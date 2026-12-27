@@ -42,6 +42,10 @@ export interface OpenedFile {
     sheet?: string;
     /** Name SQLite and DuckDB files are attached under */
     alias?: string;
+    /** What people should know about how the file is read, e.g. columns that had to become text */
+    notes?: string[];
+    /** Lines that don't fit the table are left out; the engine's `rejects` lists them */
+    skipsLines?: boolean;
 }
 
 /** Separate engine connections for one view, so paging never waits behind a slow query */
