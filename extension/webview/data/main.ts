@@ -743,7 +743,7 @@ class App {
         const reply = await engine('filter', 'rows', { sql: `SELECT ${sums} FROM (SELECT * FROM ${resultTable(result.name)} LIMIT ${range.bottom - range.top + 1} OFFSET ${range.top})`, limit: 1 });
         if (!reply.ok || !host.isConnected) { return; }
         const d = decode(reply.body);
-        const number = (v: unknown) => v === null ? '–' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        const number = (v: unknown) => v === null ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
         host.replaceChildren(...measures.map((c, i) => h('span', {}, `${c.name}: sum `, h('strong', { text: number(d.columns[2 * i][0]) }), ', average ', h('strong', { text: number(d.columns[2 * i + 1][0]) }))));
     }
 
