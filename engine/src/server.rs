@@ -18,7 +18,9 @@ use duckdb::{Config, Connection, InterruptHandle};
 use serde_json::{Value, json};
 
 use crate::protocol::{Frame, read_frame, write_frame};
-use crate::sql::{check_user_statement, extension_list, ident, literal, safe_name, trim_statement};
+use crate::sql::{
+    check_user_statement, extension_list, ident, literal, safe_name, table_label, trim_statement,
+};
 use crate::xlsx;
 
 const PAGE_SIZE: usize = 200;
@@ -406,23 +408,24 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
         }
         "sqlite" | "duckdb" => {
             let alias = attach(conn, path, format, attached)?;
-            let tables = list_tables(conn, &alias)?;
+            let tables = list_tables(conn, &alias, format)?;
             let table = p["table"]
                 .as_str()
                 .map(str::to_string)
-                .or_else(|| tables.first().map(|t| t.0.clone()));
+                .or_else(|| tables.first().map(|t| t.label.clone()));
             info["alias"] = json!(alias);
-            info["tables"] = json!(tables.iter().map(|t| &t.0).collect::<Vec<_>>());
+            info["tables"] = json!(tables.iter().map(|t| &t.label).collect::<Vec<_>>());
             let Some(table) = table else {
                 info["source"] = Value::Null;
                 return Ok((info, Vec::new()));
             };
-            let schema = tables
+            let path = tables
                 .iter()
-                .find(|t| t.0 == table)
-                .map_or("main".to_string(), |t| t.1.clone());
+                .find(|t| t.label == table)
+                .map_or(vec!["main".to_string(), table.clone()], |t| t.path.clone());
             info["table"] = json!(table);
-            format!("{}.{}.{}", ident(&alias), ident(&schema), ident(&table))
+            let path: Vec<String> = path.iter().map(|name| ident(name)).collect();
+            format!("{}.{}", ident(&alias), path.join("."))
         }
         other => return Err(bad_request(format!("Unsupported format {other}"))),
     };
@@ -524,18 +527,48 @@ fn attach(
     Ok(alias)
 }
 
-/// (table, schema) pairs of an attached database: tables first, then views, each by name.
-fn list_tables(conn: &Connection, alias: &str) -> Result<Vec<(String, String)>, Failure> {
-    let sql = "SELECT name, schema_name FROM (
-                   SELECT table_name AS name, schema_name, 0 AS is_view FROM duckdb_tables() WHERE database_name = ?
+/// A table or view of an attached database
+struct Table {
+    /// What people see and pick: the name alone in the main schema, `sales.targets` elsewhere
+    label: String,
+    /// Schemas from the outside in, then the table
+    path: Vec<String>,
+}
+
+/// Tables of an attached database, then views, the main schema first. DuckDB 2.0 can nest
+/// schemas, and lists each one with its parent instead of a full path.
+fn list_tables(conn: &Connection, alias: &str, format: &str) -> Result<Vec<Table>, Failure> {
+    let sql = "WITH RECURSIVE schemas AS (
+                   SELECT oid, [schema_name] AS path FROM duckdb_schemas() WHERE database_name = ? AND parent_schema_oid IS NULL
                    UNION ALL
-                   SELECT view_name, schema_name, 1 FROM duckdb_views() WHERE database_name = ? AND NOT internal
-               ) ORDER BY is_view, name";
+                   SELECT s.oid, list_append(p.path, s.schema_name) FROM duckdb_schemas() s JOIN schemas p ON s.parent_schema_oid = p.oid
+               ), names AS (
+                   SELECT table_name AS name, schema_oid, schema_name, 0 AS is_view FROM duckdb_tables() WHERE database_name = ?
+                   UNION ALL
+                   SELECT view_name, schema_oid, schema_name, 1 FROM duckdb_views() WHERE database_name = ? AND NOT internal
+               )
+               SELECT to_json(list_append(coalesce(path, [schema_name]), name))::VARCHAR
+               FROM names LEFT JOIN schemas ON oid = schema_oid
+               ORDER BY is_view, coalesce(path, [schema_name]) <> ['main'], path, name";
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([alias, alias], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let rows = stmt.query_map([alias, alias, alias], |r| r.get::<_, String>(0))?;
+    let mut tables = Vec::new();
+    for row in rows {
+        let path: Vec<String> = serde_json::from_str(&row?).map_err(internal)?;
+        let shown = if path.len() == 2 && path[0] == "main" {
+            &path[1..]
+        } else {
+            &path[..]
+        };
+        // SQLite has no schemas, so its names are used as they are
+        let label = if format == "sqlite" {
+            path[path.len() - 1].clone()
+        } else {
+            table_label(shown)
+        };
+        tables.push(Table { label, path });
+    }
+    Ok(tables)
 }
 
 /// Runs a statement and keeps its result in a temporary table the grid pages

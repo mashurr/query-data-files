@@ -9,6 +9,21 @@ pub fn ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 
+/// Schemas and table joined with dots, quoting names that would read as more than one.
+/// `tablePath` in the extension splits it again.
+pub fn table_label(path: &[String]) -> String {
+    path.iter()
+        .map(|name| {
+            if name.contains(['.', '"']) {
+                ident(name)
+            } else {
+                name.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 /// Value of the `extension_directories` setting for one folder.
 pub fn extension_list(dir: &str) -> String {
     format!("[{}]", literal(dir))
