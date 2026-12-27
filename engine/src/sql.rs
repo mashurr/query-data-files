@@ -150,6 +150,10 @@ pub fn leading_keywords(sql: &str, count: usize) -> Vec<String> {
 /// Statements people may not run from the extension: they would download or load
 /// DuckDB extensions, which the bundled engine keeps fixed.
 pub fn check_user_statement(sql: &str) -> Result<(), String> {
+    if sql.to_ascii_lowercase().contains("enable_progress_bar") {
+        // DuckDB would print the bar into the stream this process talks to the extension over
+        return Err("DuckDB's progress bar settings can't be changed here.".into());
+    }
     let words = leading_keywords(sql, 2);
     let first = words.first().map_or("", String::as_str);
     let second = words.get(1).map_or("", String::as_str);
