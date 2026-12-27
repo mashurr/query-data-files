@@ -31,7 +31,7 @@ export function openFilter(at: { left: number; bottom: number }, request: Filter
     const kind = kindOf(column.type);
     const body = kind === 'number' || kind === 'time' ? rangeForm(request, kind) : valuesForm(request, kind === 'text');
     const clear = h('button', { type: 'button', className: 'secondary', text: 'Clear', disabled: !request.current });
-    clear.addEventListener('click', () => { closeMenu(); request.apply(undefined); });
+    clear.addEventListener('click', () => { closeMenu(true); request.apply(undefined); });
     const form = h('form', { className: 'filter-panel', role: 'dialog', 'aria-label': `Filter ${column.name}` },
         h('div', { className: 'filter-title' }, h('strong', { text: column.name }), h('span', { className: 'htype', text: column.type })),
         body.element,
@@ -40,7 +40,7 @@ export function openFilter(at: { left: number; bottom: number }, request: Filter
         e.preventDefault();
         const filter = body.read();
         if (filter === 'invalid') { return; }
-        closeMenu();
+        closeMenu(true);
         request.apply(filter);
     });
     showPanel(at.left, at.bottom, form);
