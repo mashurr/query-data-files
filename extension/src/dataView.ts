@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Engine, EngineClient } from './engine';
 import { formatOf } from './formats';
-import { Column, HostMessage, OpenedFile, ViewInit, ViewMessage } from './shared/protocol';
+import { Column, EngineReply, HostMessage, Lane, OpenedFile, ViewInit, ViewMessage } from './shared/protocol';
 import { ViewEngine } from './viewEngine';
 import { extract, pickRevision } from './git';
 
@@ -29,6 +29,8 @@ export class DataView implements EngineClient, vscode.Disposable {
     private readonly scratch: string[] = [];
     private file: OpenedFile | undefined;
     private problem: string | undefined;
+    /** The open sheet is read with its mixed columns as text */
+    private mixed = false;
     private ready = false;
     private readonly disposables: vscode.Disposable[] = [];
     private changeTimer: NodeJS.Timeout | undefined;
@@ -93,7 +95,7 @@ export class DataView implements EngineClient, vscode.Disposable {
                 await this.sendInit();
                 break;
             case 'engine':
-                this.post({ type: 'reply', rid: m.rid, reply: await this.lanes.request(m.lane, m.method, m.params) });
+                this.post({ type: 'reply', rid: m.rid, reply: await this.request(m.lane, m.method, m.params) });
                 break;
             case 'cancel':
                 await this.lanes.cancel(m.lanes);
@@ -123,6 +125,17 @@ export class DataView implements EngineClient, vscode.Disposable {
         }
     }
 
+    private async request(lane: Lane, method: string, params: Record<string, unknown>): Promise<EngineReply> {
+        const reply = await this.lanes.request(lane, method, params);
+        // A sheet column that mixes text and numbers: open the sheet again with those columns as text
+        if (!reply.ok && this.file?.format === 'xlsx' && !this.mixed && reply.error.message.includes('read_xlsx: Failed to parse cell')) {
+            await this.openFile(undefined, this.file.sheet, true);
+            this.post({ type: 'opened', file: this.file, problem: this.problem });
+            return this.lanes.request(lane, method, params);
+        }
+        return reply;
+    }
+
     private async sendInit() {
         let init: ViewInit;
         if (this.source.kind === 'file') {
@@ -138,8 +151,9 @@ export class DataView implements EngineClient, vscode.Disposable {
         this.post(init);
     }
 
-    private async openFile(table?: string, sheet?: string) {
+    private async openFile(table?: string, sheet?: string, mixed = false) {
         if (this.source.kind !== 'file') { return; }
+        this.mixed = mixed;
         const file = this.source.uri.fsPath;
         this.problem = undefined;
         const format = formatOf(file);
@@ -154,7 +168,7 @@ export class DataView implements EngineClient, vscode.Disposable {
             return;
         }
         await this.engine.allow(file).catch(() => undefined);
-        const reply = await this.lanes.request('main', 'open', { path: file, format, table, sheet });
+        const reply = await this.lanes.request('main', 'open', { path: file, format, table, sheet, mixed });
         if (!reply.ok) {
             this.problem = reply.error.message;
             this.file = { name: path.basename(file), path: file, format, source: null };
@@ -178,7 +192,7 @@ export class DataView implements EngineClient, vscode.Disposable {
             const old = path.join(this.engine.scratchDir(), `${crypto.randomUUID()}${path.extname(file)}`);
             this.scratch.push(old);
             await extract(file, revision.rev, old);
-            const reply = await this.lanes.request('diff', 'open', { path: old, format: this.file.format, table: this.file.table, sheet: this.file.sheet });
+            const reply = await this.lanes.request('diff', 'open', { path: old, format: this.file.format, table: this.file.table, sheet: this.file.sheet, mixed: true });
             if (!reply.ok) { throw new Error(`That version can't be read: ${reply.error.message}`); }
             const source = reply.result.source as string | null;
             if (!source) { throw new Error(`That version has no ${this.file.table ? `table ${this.file.table}` : 'data'}.`); }
