@@ -17,6 +17,7 @@ use arrow::record_batch::RecordBatch;
 use duckdb::{Config, Connection, InterruptHandle, ProgressHandle};
 use serde_json::{Value, json};
 
+use crate::position;
 use crate::protocol::{Frame, read_frame, write_frame};
 use crate::repair::{self, Repaired, Repairs};
 use crate::sql::{
@@ -271,7 +272,13 @@ fn run_session(
                 }
                 ok(request.id, result, body)
             }
-            Err(e) => fail(request.id, e.kind, &e.message),
+            Err(e) => {
+                let mut frame = fail(request.id, e.kind, &e.message);
+                if let Some((start, length)) = e.position {
+                    frame.header["error"]["position"] = json!({ "start": start, "length": length });
+                }
+                frame
+            }
         };
         if outbox.send(reply).is_err() {
             break;
@@ -282,6 +289,19 @@ fn run_session(
 pub struct Failure {
     pub kind: &'static str,
     pub message: String,
+    /// Start and length of the part of the query it is about
+    pub position: Option<(usize, usize)>,
+}
+
+impl Failure {
+    /// Points the error at the query as typed; see `position::locate`
+    fn in_query(mut self, sent: &str, prefix: usize, typed: &str) -> Self {
+        if let Some(found) = position::locate(&self.message, sent, prefix, typed) {
+            self.message = found.message;
+            self.position = Some((found.start, found.length));
+        }
+        self
+    }
 }
 
 impl From<duckdb::Error> for Failure {
@@ -314,6 +334,7 @@ impl From<duckdb::Error> for Failure {
         Failure {
             kind,
             message: text,
+            position: None,
         }
     }
 }
@@ -329,6 +350,7 @@ fn bad_request(message: impl Into<String>) -> Failure {
     Failure {
         kind: "request",
         message: message.into(),
+        position: None,
     }
 }
 
@@ -594,12 +616,15 @@ fn query(conn: &Connection, p: &Value) -> Reply {
     let page_size = p["pageSize"].as_u64().map_or(PAGE_SIZE, |n| n as usize);
 
     let attempts = [
-        // The query starts on line 1 so DuckDB's error positions match what was typed
-        format!("CREATE OR REPLACE TABLE {table} AS {sql}\n"),
-        format!("CREATE OR REPLACE TABLE {table} AS SELECT * FROM ({sql}\n)"),
+        (format!("CREATE OR REPLACE TABLE {table} AS "), ""),
+        (
+            format!("CREATE OR REPLACE TABLE {table} AS SELECT * FROM ("),
+            ")",
+        ),
     ];
-    for attempt in &attempts {
-        match conn.prepare(attempt).and_then(|mut s| s.execute([])) {
+    for (before, after) in &attempts {
+        let attempt = format!("{before}{sql}\n{after}");
+        match conn.prepare(&attempt).and_then(|mut s| s.execute([])) {
             Ok(_) => {
                 let rows: i64 =
                     conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
@@ -618,7 +643,7 @@ fn query(conn: &Connection, p: &Value) -> Reply {
             Err(e) => {
                 let failure = Failure::from(e);
                 if failure.kind == "cancelled" || !failure.message.starts_with("Parser Error") {
-                    return Err(failure);
+                    return Err(failure.in_query(&attempt, before.len(), raw));
                 }
             }
         }
@@ -630,7 +655,7 @@ fn query(conn: &Connection, p: &Value) -> Reply {
             json!({ "name": null, "rows": count, "columns": columns_from_schema(&schema), "direct": true, "truncated": truncated }),
             body,
         )),
-        Err(e) => Err(e),
+        Err(e) => Err(e.in_query(sql, 0, raw)),
     }
 }
 
@@ -755,6 +780,7 @@ fn internal(e: impl std::fmt::Display) -> Failure {
     Failure {
         kind: "internal",
         message: e.to_string(),
+        position: None,
     }
 }
 

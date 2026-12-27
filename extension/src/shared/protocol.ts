@@ -1,9 +1,17 @@
 // Messages between the extension host, the engine and the webviews.
 
+/** Part of a query, in characters */
+export interface Range {
+    start: number;
+    length: number;
+}
+
 export interface EngineError {
     /** `sql`: DuckDB rejected the query; `cancelled`: stopped on request; `request`: bad input; `crashed`: engine stopped */
     kind: 'sql' | 'cancelled' | 'request' | 'crashed' | 'init' | 'internal';
     message: string;
+    /** The part of the query the error is about */
+    position?: Range;
 }
 
 export type EngineReply =

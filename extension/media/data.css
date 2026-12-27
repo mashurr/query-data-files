@@ -133,6 +133,7 @@ select {
 .sql-number { color: var(--vscode-debugTokenExpression-number, inherit); }
 .sql-comment { color: var(--vscode-descriptionForeground); opacity: 0.75; }
 .vscode-high-contrast .sql-comment, .vscode-high-contrast-light .sql-comment { opacity: 1; }
+.sql-problem { text-decoration: underline wavy var(--vscode-editorError-foreground, var(--vscode-errorForeground)); text-underline-offset: 3px; text-decoration-skip-ink: none; }
 .progress { height: 2px; margin: -2px 0 2px; }
 .progress div { height: 100%; width: 0; background: var(--vscode-progressBar-background); transition: width 0.2s linear; }
 .run { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 84px; }
@@ -172,6 +173,11 @@ select {
     font-size: var(--vscode-editor-font-size, 13px);
     color: var(--vscode-foreground);
 }
+
+.message .explained { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--vscode-foreground); }
+.message details { margin-top: 3px; }
+.message summary { cursor: pointer; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.message details pre { margin-top: 4px; font-size: 12px; }
 
 .notice {
     display: flex;

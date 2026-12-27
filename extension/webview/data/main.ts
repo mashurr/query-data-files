@@ -3,8 +3,9 @@
 
 import { withEntry } from '../../src/shared/history';
 import { tablePath } from '../../src/shared/names';
-import { Column, HistoryEntry, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
+import { Column, EngineError, HistoryEntry, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
 import { formatCount, formatMs, h } from '../shared/dom';
+import { applyFix, explain } from '../shared/explain';
 import { showMenu } from '../shared/menu';
 import { ProgressBar } from '../shared/progress';
 import { cancel, engine, loadState, onHostMessage, post, saveState, workspaceFiles } from '../shared/rpc';
@@ -263,9 +264,32 @@ class App {
         this.message.replaceChildren(h('pre', { text }));
     }
 
+    /** What went wrong with a query, where, and names that would fix it */
+    private showQueryError(sql: string, error: EngineError) {
+        if (error.kind !== 'sql') { this.showProblem(error.message); return; }
+        const { title, fixes } = explain(error.message, this.fileColumns.map(c => c.name));
+        const at = error.position;
+        this.editor.mark(at);
+        const buttons = !at ? [] : fixes.map(name => {
+            const button = h('button', { className: 'primary', text: `Use ${name}` });
+            button.addEventListener('click', () => {
+                this.sqlBox.value = `${sql.slice(0, at.start)}${applyFix(sql.slice(at.start, at.start + at.length), error.message, name)}${sql.slice(at.start + at.length)}`;
+                this.runTyped();
+            });
+            return button;
+        });
+        this.message.hidden = false;
+        this.message.className = 'message error';
+        this.message.replaceChildren(
+            h('div', { className: 'explained' }, h('span', { text: title }), ...buttons),
+            h('details', {}, h('summary', { text: 'Details' }), h('pre', { text: error.message })));
+    }
+
+
     private hideMessage() {
         this.message.hidden = true;
         this.message.replaceChildren();
+        this.editor.mark(undefined);
     }
 
     private fitSqlBox() {
@@ -385,7 +409,7 @@ class App {
                 this.status.textContent = 'Cancelled';
             } else {
                 this.status.textContent = '';
-                this.showProblem(reply.error.message);
+                this.showQueryError(sql, reply.error);
             }
             if (!peeked) { this.grid.clear(); this.shown = undefined; }
             this.meta.textContent = '';

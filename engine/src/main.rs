@@ -1,3 +1,4 @@
+mod position;
 mod protocol;
 mod repair;
 mod server;
