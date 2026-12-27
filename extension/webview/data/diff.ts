@@ -100,7 +100,7 @@ SELECT 'added', []::VARCHAR[], NULL::VARCHAR, * FROM (SELECT * FROM b EXCEPT ALL
         }
         const k = q(this.key);
         const compared = common.filter(c => c !== this.key);
-        const changed = compared.length ? `list_filter([${compared.map(c => `CASE WHEN a.${q(c)} IS DISTINCT FROM b.${q(c)} THEN ${literalName(c)} END`).join(', ')}], x -> x IS NOT NULL)` : '[]::VARCHAR[]';
+        const changed = compared.length ? `list_filter([${compared.map(c => `CASE WHEN a.${q(c)} IS DISTINCT FROM b.${q(c)} THEN ${literalName(c)} END`).join(', ')}], lambda x: x IS NOT NULL)` : '[]::VARCHAR[]';
         const before = compared.length ? `struct_pack(${compared.map(c => `${q(c)} := a.${q(c)}`).join(', ')})` : 'NULL::VARCHAR';
         const shown = [
             ...v.newColumns.map(c => oldNames.has(c.name) ? `coalesce(b.${q(c.name)}, a.${q(c.name)}) AS ${q(c.name)}` : `b.${q(c.name)} AS ${q(c.name)}`),

@@ -1,6 +1,6 @@
 License texts of the DuckDB code shipped in each package, copied from the sources:
 
-- `duckdb/`: [duckdb/duckdb](https://github.com/duckdb/duckdb) at v1.5.5, the prebuilt library, and the third-party code it contains.
+- `duckdb/`: [duckdb/duckdb](https://github.com/duckdb/duckdb) at v2.0.1, the prebuilt library, and the third-party code it contains.
 - `duckdb-sqlite/`: [duckdb/duckdb-sqlite](https://github.com/duckdb/duckdb-sqlite), the `sqlite_scanner` extension. It embeds SQLite, which is in the public domain.
 - `duckdb-excel/`: [duckdb/duckdb-excel](https://github.com/duckdb/duckdb-excel), the `excel` extension.
 

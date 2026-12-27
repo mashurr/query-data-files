@@ -23,7 +23,7 @@ def generate(destination: pathlib.Path, vsix_target: str, rust_target: str, meta
 
     shutil.copytree(ROOT / 'licenses', destination / 'duckdb', dirs_exist_ok=True, ignore=shutil.ignore_patterns('README.md', 'crates'))
     sections.append('## DuckDB\n\n'
-                    '- DuckDB 1.5.5 (MIT), with the third-party code it contains: `licenses/duckdb/duckdb`\n'
+                    '- DuckDB 2.0.1 (MIT), with the third-party code it contains: `licenses/duckdb/duckdb`\n'
                     '- sqlite_scanner extension (MIT), which embeds SQLite (public domain): `licenses/duckdb/duckdb-sqlite`\n'
                     '- excel extension (MIT): `licenses/duckdb/duckdb-excel`')
 

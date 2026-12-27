@@ -73,7 +73,10 @@ fn run_flow(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if let Some(dir) = bundled_extensions() {
         config = config
-            .with("extension_directory", dir.to_string_lossy())
+            .with(
+                "extension_directories",
+                sql::extension_list(&dir.to_string_lossy()),
+            )
             .map_err(|e| e.to_string())?;
     }
     let conn = Connection::open_in_memory_with_flags(config).map_err(|e| e.to_string())?;
