@@ -4,6 +4,7 @@
 import { Column } from '../../src/shared/protocol';
 import { Aggregate, ExportFormat, JoinKind, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
 import { h } from '../shared/dom';
+import { ident } from '../shared/sqltext';
 import { kindOf } from '../data/profile';
 
 export interface InspectorContext {
@@ -215,8 +216,7 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
                 const chips = h('div', { className: 'column-chips' }, ...input.slice(0, 60).map(c => {
                     const chip = h('button', { className: 'chip-button', text: c.name, title: `Insert ${c.name}` });
                     chip.addEventListener('click', () => {
-                        const name = /^[a-z_][a-z0-9_]*$/.test(c.name) ? c.name : `"${c.name.replace(/"/g, '""')}"`;
-                        area.setRangeText(name, area.selectionStart, area.selectionEnd, 'end');
+                        area.setRangeText(ident(c.name), area.selectionStart, area.selectionEnd, 'end');
                         area.focus();
                         area.dispatchEvent(new Event('input'));
                     });

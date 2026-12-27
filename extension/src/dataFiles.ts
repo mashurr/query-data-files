@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { Engine } from './engine';
 import { DATA_EXTENSIONS, formatOf } from './formats';
+import { ident } from './shared/names';
 import { Column } from './shared/protocol';
 
 // Workspaces with more data files than this list the first ones only
@@ -164,7 +165,7 @@ export function starterQuery(uri: vscode.Uri, table?: string, sheet?: boolean): 
     else { source = q(file); }
     if (format === 'duckdb') {
         const alias = path.basename(uri.fsPath, path.extname(uri.fsPath)).toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        return `ATTACH IF NOT EXISTS ${source} AS ${alias} (READ_ONLY);\nSELECT * FROM ${alias}.${table ?? 'main'} LIMIT 100;\n`;
+        return `ATTACH IF NOT EXISTS ${source} AS ${ident(alias)} (READ_ONLY);\nSELECT * FROM ${ident(alias)}.${ident(table ?? 'main')} LIMIT 100;\n`;
     }
     return `SELECT *\nFROM ${source}\nLIMIT 100;\n`;
 }
