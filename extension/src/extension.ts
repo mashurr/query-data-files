@@ -6,7 +6,7 @@ import { Engine } from './engine';
 import { FlowEditorProvider, newFlow } from './flowEditor';
 import { SqlRunner } from './sqlRunner';
 
-const TEXT_FORMATS = new Set(['.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.db']);
+const TEXT_FORMATS = new Set(['.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.geojson', '.geojsonl', '.db']);
 
 export function activate(context: vscode.ExtensionContext) {
     const engine = new Engine(context);

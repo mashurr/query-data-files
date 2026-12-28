@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use arrow::datatypes::{DataType, SchemaRef};
+use arrow::datatypes::{DataType, Field, SchemaRef};
 use arrow::ipc::writer::StreamWriter;
 use arrow::record_batch::RecordBatch;
 use duckdb::{Config, Connection, InterruptHandle, ProgressHandle};
@@ -21,8 +21,8 @@ use crate::position;
 use crate::protocol::{Frame, read_frame, write_frame};
 use crate::repair::{self, Repaired, Repairs};
 use crate::sql::{
-    check_user_statement, extension_list, ident, json_type, literal, safe_name, table_label,
-    trim_statement,
+    check_user_statement, extension_list, ident, literal, safe_name, table_label, trim_statement,
+    wire_type,
 };
 use crate::xlsx;
 
@@ -696,6 +696,7 @@ fn export(conn: &Connection, p: &Value) -> Reply {
         "json" => "FORMAT json, ARRAY true",
         "jsonl" => "FORMAT json",
         "xlsx" => "FORMAT xlsx, HEADER true",
+        "geojson" => "FORMAT geojson",
         other => return Err(bad_request(format!("Unsupported export format {other}"))),
     };
     let written = conn.execute(
@@ -775,27 +776,46 @@ fn arrow_ipc(
     limit: usize,
 ) -> Result<(SchemaRef, Vec<u8>, usize, bool), Failure> {
     match arrow_stream(conn, sql, limit) {
-        Err(e) if e.message.contains("decoding Variant columns") => {
-            arrow_stream(conn, &variants_as_json(conn, sql)?, limit)
+        Err(e) if e.kind == GEOMETRY || e.message.contains("decoding Variant columns") => {
+            arrow_stream(conn, &readable(conn, sql)?, limit)
         }
         result => result,
     }
 }
 
-/// Arrow has no VARIANT, so those values travel as JSON, also inside lists and structs
-fn variants_as_json(conn: &Connection, sql: &str) -> Result<String, Failure> {
+/// The query with values Arrow can't carry, or only as bytes, turned into text
+fn readable(conn: &Connection, sql: &str) -> Result<String, Failure> {
     let casts: Vec<String> = describe(conn, &format!("({sql}\n)"))?
         .iter()
         .filter_map(|c| {
             let name = ident(c["name"].as_str()?);
-            let json = json_type(c["type"].as_str()?)?;
-            Some(format!("{name}::{json} AS {name}"))
+            let shown = wire_type(c["type"].as_str()?)?;
+            Some(format!("{name}::{shown} AS {name}"))
         })
         .collect();
     Ok(format!(
         "SELECT * REPLACE ({}) FROM ({sql}\n)",
         casts.join(", ")
     ))
+}
+
+/// Failure that asks for shapes as text (`POINT (1 2)`) instead of bytes
+const GEOMETRY: &str = "geometry";
+
+fn has_geometry(field: &Field) -> bool {
+    let named = field
+        .metadata()
+        .get("ARROW:extension:name")
+        .is_some_and(|name| name.starts_with("geoarrow"));
+    named
+        || match field.data_type() {
+            DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => {
+                has_geometry(f)
+            }
+            DataType::Struct(fields) => fields.iter().any(|f| has_geometry(f)),
+            DataType::Map(f, _) => has_geometry(f),
+            _ => false,
+        }
 }
 
 fn arrow_stream(
@@ -806,6 +826,13 @@ fn arrow_stream(
     let mut stmt = conn.prepare(sql)?;
     let arrow = stmt.stream_arrow([])?;
     let schema = arrow.get_schema();
+    if schema.fields().iter().any(|f| has_geometry(f)) {
+        return Err(Failure {
+            kind: GEOMETRY,
+            message: "Shapes are read as text".into(),
+            position: None,
+        });
+    }
     let mut writer = StreamWriter::try_new(Vec::new(), &schema).map_err(internal)?;
     let mut count = 0usize;
     let mut truncated = false;

@@ -81,6 +81,12 @@
             "filenamePattern": "*.ndjson"
           },
           {
+            "filenamePattern": "*.geojson"
+          },
+          {
+            "filenamePattern": "*.geojsonl"
+          },
+          {
             "filenamePattern": "*.db"
           }
         ],
@@ -149,7 +155,7 @@
       "editor/title": [
         {
           "command": "queryDataFiles.open",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|db)$/ && activeCustomEditorId != queryDataFiles.text",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|geojson|geojsonl|db)$/ && activeCustomEditorId != queryDataFiles.text",
           "group": "navigation"
         },
         {
@@ -161,19 +167,19 @@
       "explorer/context": [
         {
           "command": "queryDataFiles.open",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|geojson|geojsonl|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/",
           "group": "navigation@9"
         },
         {
           "command": "queryDataFiles.newFlow",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|geojson|geojsonl|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/",
           "group": "navigation@9"
         }
       ],
       "commandPalette": [
         {
           "command": "queryDataFiles.open",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/"
+          "when": "resourceExtname =~ /^\\.(csv|tsv|json|jsonl|ndjson|geojson|geojsonl|db|parquet|xlsx|sqlite|sqlite3|duckdb)$/"
         },
         {
           "command": "queryDataFiles.copyPath",
