@@ -372,6 +372,7 @@ fn handle(conn: &Connection, request: &Request, attached: &Mutex<Attached>) -> R
         "rejects" => rejects(conn, p),
         "page" => page(conn, p),
         "export" => export(conn, p),
+        "convert" => convert(conn, p, attached),
         "drop" => {
             for name in p["names"]
                 .as_array()
@@ -476,6 +477,9 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
                 .map(str::to_string)
                 .or_else(|| tables.first().map(|t| t.label.clone()));
             info["alias"] = json!(alias);
+            if format == "duckdb" {
+                info["storage"] = json!(storage_version(conn, &alias)?);
+            }
             info["tables"] = json!(tables.iter().map(|t| &t.label).collect::<Vec<_>>());
             let Some(table) = table else {
                 info["source"] = Value::Null;
@@ -699,6 +703,60 @@ fn export(conn: &Connection, p: &Value) -> Reply {
         [],
     )?;
     Ok((json!({ "rows": written }), Vec::new()))
+}
+
+/// The oldest DuckDB version that can read an attached database, e.g. 2.0
+fn storage_version(conn: &Connection, alias: &str) -> Result<Option<String>, Failure> {
+    let tag: Option<String> = conn.query_row(
+        "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = ?",
+        [alias],
+        |r| r.get(0),
+    )?;
+    Ok(tag.and_then(|t| {
+        let mut parts = t.trim_start_matches('v').split('.');
+        Some(format!("{}.{}", parts.next()?, parts.next()?))
+    }))
+}
+
+/// Writes a copy of a DuckDB database in the 1.x or 2.0 format. The copy for 1.x is as old as
+/// its contents allow; the reply says which version can open it.
+fn convert(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
+    let target = str_param(p, "target")?;
+    let older = str_param(p, "to")? == "1";
+    let source = attach(conn, str_param(p, "path")?, "duckdb", attached)?;
+    let version = if !older {
+        "2.0"
+    } else {
+        // DuckDB writes these without a word, and 1.x then can't open any of the file
+        let nested: Option<String> = conn.query_row(
+            "SELECT string_agg(parent_schema || '.' || schema_name, ', ') FROM duckdb_schemas() WHERE database_name = ? AND parent_schema IS NOT NULL",
+            [&source],
+            |r| r.get(0),
+        )?;
+        if let Some(names) = nested {
+            return Err(bad_request(format!(
+                "DuckDB 1.x can't read schemas inside other schemas, and this database has {names}. Move their tables to a schema of their own first."
+            )));
+        }
+        let variants: bool = conn.query_row(
+            "SELECT count(*) > 0 FROM duckdb_columns() WHERE database_name = ? AND contains(data_type, 'VARIANT')",
+            [&source],
+            |r| r.get(0),
+        )?;
+        if variants { "1.5" } else { "1.0" }
+    };
+    let copy = ident(&format!("copy_of_{source}"));
+    conn.execute_batch(&format!(
+        "ATTACH {} AS {copy} (STORAGE_VERSION 'v{version}.0')",
+        literal(target)
+    ))?;
+    let copied = conn.execute_batch(&format!(
+        "COPY FROM DATABASE {} TO {copy}; CHECKPOINT {copy}",
+        ident(&source)
+    ));
+    conn.execute_batch(&format!("DETACH {copy}"))?;
+    copied?;
+    Ok((json!({ "version": version }), Vec::new()))
 }
 
 pub fn describe(conn: &Connection, table: &str) -> Result<Vec<Value>, Failure> {

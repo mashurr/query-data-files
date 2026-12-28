@@ -59,6 +59,8 @@ export interface OpenedFile {
     sheet?: string;
     /** Name SQLite and DuckDB files are attached under */
     alias?: string;
+    /** The oldest DuckDB version that can open a DuckDB file, e.g. 2.0 */
+    storage?: string;
     /** What people should know about how the file is read, e.g. columns that had to become text */
     notes?: string[];
     /** Lines that don't fit the table are left out; the engine's `rejects` lists them */
@@ -74,6 +76,8 @@ export type ViewMessage =
     | { type: 'cancel'; lanes: Lane[] }
     | { type: 'openTable'; table?: string; sheet?: string }
     | { type: 'export'; format: 'csv' | 'parquet' | 'json' | 'xlsx'; name: string; rows: number }
+    /** Save a copy of the open DuckDB database that DuckDB 1.x can open, or in the 2.0 format */
+    | { type: 'convert'; to: '1' | '2' }
     | { type: 'copy'; text: string; what: string }
     | { type: 'newFlow' }
     | { type: 'compare' }

@@ -115,6 +115,9 @@ export class DataView implements EngineClient, vscode.Disposable {
             case 'export':
                 await this.export(m.format, m.name, m.rows);
                 break;
+            case 'convert':
+                await this.convert(m.to);
+                break;
             case 'copy':
                 await vscode.env.clipboard.writeText(m.text);
                 vscode.window.setStatusBarMessage(`Copied ${m.what}`, 3000);
@@ -227,7 +230,7 @@ export class DataView implements EngineClient, vscode.Disposable {
         if (!r.source) { this.problem = 'This database has no tables.'; }
         this.file = {
             name: path.basename(file), path: file, format, source: (r.source as string | null) ?? null,
-            tables: r.tables, table: r.table, sheets: r.sheets, sheet: r.sheet, alias: r.alias,
+            tables: r.tables, table: r.table, sheets: r.sheets, sheet: r.sheet, alias: r.alias, storage: r.storage,
             notes: [...notes, ...(r.notes ?? [])], skipsLines: this.repairs.has('lines') && format !== 'json',
         };
     }
@@ -308,6 +311,38 @@ export class DataView implements EngineClient, vscode.Disposable {
             } finally {
                 fs.rm(scratch, { force: true }, () => undefined);
             }
+        });
+    }
+
+    /** Saves a copy of the open database that DuckDB 1.x can open, or one in the 2.0 format */
+    private async convert(to: '1' | '2') {
+        if (this.source.kind !== 'file') { return; }
+        const file = this.source.uri.fsPath, extension = path.extname(file);
+        const target = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file(path.join(path.dirname(file), `${path.basename(file, extension)}-duckdb${to}${extension}`)),
+            filters: { 'DuckDB database': ['duckdb', 'db'] },
+            saveLabel: 'Save Copy',
+        });
+        if (!target) { return; }
+        if (target.fsPath === file) {
+            vscode.window.showErrorMessage('Choose another name for the copy: the database itself is open.');
+            return;
+        }
+        const scratch = this.scratchFile(file), name = path.basename(target.fsPath);
+        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Saving ${name}…` }, async () => {
+            const reply = await this.lanes.request('export', 'convert', { path: file, target: scratch, to });
+            if (!reply.ok) {
+                vscode.window.showErrorMessage(`The copy wasn't saved: ${reply.error.message.split('\n')[0]}`);
+                return;
+            }
+            try {
+                await vscode.workspace.fs.rename(vscode.Uri.file(scratch), target, { overwrite: true });
+            } catch (err) {
+                vscode.window.showErrorMessage(`Couldn't write ${target.fsPath}: ${err instanceof Error ? err.message : err}`);
+                return;
+            }
+            vscode.window.showInformationMessage(`Saved ${name}. DuckDB ${reply.result.version} and later can open it.`, 'Open')
+                .then(choice => { if (choice) { void vscode.commands.executeCommand('queryDataFiles.open', target); } });
         });
     }
 
