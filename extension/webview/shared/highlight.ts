@@ -1,6 +1,7 @@
 // Colours for SQL, from the theme's own token colours.
 
 import { RESERVED } from '../../src/shared/names';
+import { Range } from '../../src/shared/protocol';
 import { h } from './dom';
 
 export interface Token {
@@ -39,6 +40,19 @@ export function sqlBlock(sql: string): HTMLElement {
     return h('pre', {}, ...coloured(sql));
 }
 
-export function coloured(sql: string): (HTMLElement | string)[] {
-    return tokens(sql).map(t => t.kind ? h('span', { className: `sql-${t.kind}`, text: t.text }) : t.text);
+/** `problem` is underlined, whatever colours it spans */
+export function coloured(sql: string, problem?: Range): (HTMLElement | string)[] {
+    const from = problem?.start ?? 0, to = from + (problem?.length ?? 0);
+    let at = 0;
+    return tokens(sql).flatMap(token => {
+        const start = at;
+        at += token.text.length;
+        // Cut where the underline starts and ends
+        const cuts = [start, ...[from, to].filter(c => c > start && c < at), at];
+        return cuts.slice(1).map((end, i) => {
+            const text = sql.slice(cuts[i], end);
+            const classes = [token.kind ? `sql-${token.kind}` : '', cuts[i] >= from && end <= to ? 'sql-problem' : ''].filter(Boolean).join(' ');
+            return classes ? h('span', { className: classes, text }) : text;
+        });
+    });
 }

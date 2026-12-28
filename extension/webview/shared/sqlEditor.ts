@@ -1,17 +1,22 @@
 // A SQL text box with colours: a normal textarea, so typing, undo and screen readers work as
 // usual, over a layer that draws the same text in colour.
 
+import { Range } from '../../src/shared/protocol';
 import { h } from './dom';
 import { coloured } from './highlight';
 
 export class SqlEditor {
     readonly element: HTMLElement;
+    private problem: Range | undefined;
     private readonly layer = h('div', { className: 'sql-layer', 'aria-hidden': 'true' });
 
     constructor(readonly input: HTMLTextAreaElement) {
         this.element = h('div', { className: 'sql-editor' }, this.layer, input);
         input.classList.add('sql');
-        input.addEventListener('input', () => this.refresh());
+        input.addEventListener('input', () => {
+            this.problem = undefined;
+            this.refresh();
+        });
         input.addEventListener('scroll', () => this.align());
         new ResizeObserver(() => this.align()).observe(input);
         this.refresh();
@@ -20,8 +25,14 @@ export class SqlEditor {
     /** Redraws the colours; needed after setting `input.value` from code */
     refresh() {
         // The last line break needs something after it to take up a line
-        this.layer.replaceChildren(...coloured(this.input.value), '\n');
+        this.layer.replaceChildren(...coloured(this.input.value, this.problem), '\n');
         this.align();
+    }
+
+    /** Underlines part of the text until it is edited */
+    mark(problem: Range | undefined) {
+        this.problem = problem;
+        this.refresh();
     }
 
     /** Where the character at `offset` is drawn, relative to the editor */
