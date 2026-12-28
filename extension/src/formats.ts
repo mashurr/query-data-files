@@ -9,6 +9,8 @@ const BY_EXTENSION: Record<string, Format> = {
     '.json': 'json',
     '.jsonl': 'json',
     '.ndjson': 'json',
+    '.geojson': 'json',
+    '.geojsonl': 'json',
     '.xlsx': 'xlsx',
     '.sqlite': 'sqlite',
     '.sqlite3': 'sqlite',

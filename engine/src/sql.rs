@@ -24,41 +24,55 @@ pub fn table_label(path: &[String]) -> String {
         .join(".")
 }
 
-/// A type with every VARIANT in it replaced by JSON, or nothing if it has none. Field names
-/// that happen to be called VARIANT are quoted by DuckDB only when they need it, so a name is
-/// told apart by what follows it: a type is never followed by another word.
-pub fn json_type(duck_type: &str) -> Option<String> {
+/// The type a column travels as: VARIANT as JSON and GEOMETRY as text, also inside lists and
+/// structs; nothing if it has neither. Field names that happen to be called VARIANT are quoted by
+/// DuckDB only when they need it, so a name is told apart by what follows it: a type is never
+/// followed by another word.
+pub fn wire_type(duck_type: &str) -> Option<String> {
     let mut out = String::new();
     let mut rest = duck_type;
     let mut found = false;
     while let Some(c) = rest.chars().next() {
-        let len = if c == '"' {
-            // A quoted field name, where "" is an escaped quote
-            let mut end = 1;
-            while let Some(i) = rest[end..].find('"') {
-                end += i + 1;
-                if !rest[end..].starts_with('"') {
-                    break;
-                }
-                end += 1;
-            }
-            end
+        let len = if c == '"' || c == '\'' {
+            quoted_length(rest, c)
         } else if c.is_alphanumeric() || c == '_' {
             rest.find(|c: char| !c.is_alphanumeric() && c != '_')
                 .unwrap_or(rest.len())
         } else {
             c.len_utf8()
         };
-        let (token, after) = rest.split_at(len);
-        if token == "VARIANT" && !after.starts_with(' ') {
-            out.push_str("JSON");
+        let (token, mut after) = rest.split_at(len);
+        let replacement = match token {
+            "VARIANT" => Some("JSON"),
+            "GEOMETRY" => Some("VARCHAR"),
+            _ => None,
+        };
+        if let Some(name) = replacement.filter(|_| !after.starts_with(' ')) {
+            out.push_str(name);
             found = true;
+            // GEOMETRY('EPSG:4326')
+            if let Some(system) = after.strip_prefix('(').filter(|s| s.starts_with('\'')) {
+                after = system[quoted_length(system, '\'')..].trim_start_matches(')');
+            }
         } else {
             out.push_str(token);
         }
         rest = after;
     }
     found.then_some(out)
+}
+
+/// Length of the quoted text at the start, where a doubled quote stands for one
+fn quoted_length(text: &str, quote: char) -> usize {
+    let mut end = 1;
+    while let Some(i) = text[end..].find(quote) {
+        end += i + 1;
+        if !text[end..].starts_with(quote) {
+            return end;
+        }
+        end += 1;
+    }
+    text.len()
 }
 
 /// Value of the `extension_directories` setting for one folder.

@@ -124,7 +124,7 @@ export function formatOfName(file: string): FileFormat | undefined {
         case 'csv': return 'csv';
         case 'tsv': return 'tsv';
         case 'parquet': return 'parquet';
-        case 'json': case 'jsonl': case 'ndjson': return 'json';
+        case 'json': case 'jsonl': case 'ndjson': case 'geojson': case 'geojsonl': return 'json';
         case 'xlsx': return 'xlsx';
         case 'sqlite': case 'sqlite3': case 'db': return 'sqlite';
         case 'duckdb': return 'duckdb';
@@ -188,7 +188,7 @@ function sourceSql(step: Step & { type: 'source' }, ctx: CompileContext, setup: 
             return `SELECT * FROM ${[alias, ...(names.length > 1 ? names : ['main', ...names])].map(q).join('.')}`;
         }
         default:
-            throw new FlowError(step.id, 'Query Data Files reads .csv, .tsv, .parquet, .json, .jsonl, .xlsx, .sqlite and .duckdb files');
+            throw new FlowError(step.id, 'Query Data Files reads .csv, .tsv, .parquet, .json, .jsonl, .geojson, .xlsx, .sqlite and .duckdb files');
     }
 }
 

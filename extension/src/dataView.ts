@@ -19,6 +19,7 @@ const EXPORT_FILTERS: Record<string, Record<string, string[]>> = {
     parquet: { 'Parquet': ['parquet'] },
     json: { 'JSON': ['json'] },
     xlsx: { 'Excel workbook': ['xlsx'] },
+    geojson: { 'GeoJSON': ['geojson'] },
 };
 
 export type ViewSource =
@@ -284,7 +285,7 @@ export class DataView implements EngineClient, vscode.Disposable {
         })();
     }
 
-    private async export(format: 'csv' | 'parquet' | 'json' | 'xlsx', name: string, rows: number) {
+    private async export(format: 'csv' | 'parquet' | 'json' | 'xlsx' | 'geojson', name: string, rows: number) {
         const base = this.source.kind === 'file'
             ? path.basename(this.source.uri.fsPath, path.extname(this.source.uri.fsPath)) + '-result'
             : 'query-result';

@@ -800,13 +800,14 @@ class App {
         const shown = this.shown;
         const rect = anchor.getBoundingClientRect();
         const rows = shown?.result.rows ?? 0;
-        const exportAs = (format: 'csv' | 'parquet' | 'json' | 'xlsx') => post({ type: 'export', format, name: 'result', rows });
+        const exportAs = (format: 'csv' | 'parquet' | 'json' | 'xlsx' | 'geojson') => post({ type: 'export', format, name: 'result', rows });
         const none = !shown || shown.result.direct;
         showMenu(rect.left, rect.bottom + 2, [
             { label: 'Save as CSV…', disabled: none, run: () => exportAs('csv') },
             { label: 'Save as Parquet…', disabled: none, run: () => exportAs('parquet') },
             { label: 'Save as JSON…', disabled: none, run: () => exportAs('json') },
             { label: 'Save as Excel Workbook…', disabled: none, run: () => exportAs('xlsx') },
+            ...(shown?.result.columns.some(c => c.type.startsWith('GEOMETRY')) ? [{ label: 'Save as GeoJSON…', disabled: none, run: () => exportAs('geojson') }] : []),
             ...(this.file?.storage ? [
                 'separator' as const,
                 isNewStorage(this.file.storage)

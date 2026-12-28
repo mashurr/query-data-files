@@ -75,7 +75,7 @@ export type ViewMessage =
     | { type: 'engine'; rid: number; lane: Lane; method: string; params: Record<string, unknown> }
     | { type: 'cancel'; lanes: Lane[] }
     | { type: 'openTable'; table?: string; sheet?: string }
-    | { type: 'export'; format: 'csv' | 'parquet' | 'json' | 'xlsx'; name: string; rows: number }
+    | { type: 'export'; format: 'csv' | 'parquet' | 'json' | 'xlsx' | 'geojson'; name: string; rows: number }
     /** Save a copy of the open DuckDB database that DuckDB 1.x can open, or in the 2.0 format */
     | { type: 'convert'; to: '1' | '2' }
     | { type: 'copy'; text: string; what: string }
