@@ -33,6 +33,9 @@ const MANY_COLUMNS = 10;
 
 type View = 'table' | 'chart' | 'changes';
 
+/** DuckDB 1.x can't open databases stored the 2.0 way */
+const isNewStorage = (version: string) => Number(version.split('.')[0]) >= 2;
+
 interface Saved {
     key: string;
     base: string;
@@ -74,6 +77,8 @@ class App {
     private readonly title = h('span', { className: 'title' });
     private readonly picker = h('select', { className: 'picker', 'aria-label': 'Table' });
     private readonly meta = h('span', { className: 'meta' });
+    /** Which DuckDB versions can open the file */
+    private readonly storage = h('span', { className: 'meta', hidden: true });
     private readonly exportButton = h('button', { className: 'secondary', text: 'Export ▾', title: 'Save or copy the result' });
     private readonly flowButton = h('button', { className: 'secondary', text: 'Query Builder', title: 'Open in the Query Builder: start a query flow that reads this file' });
     private readonly compareButton = h('button', { className: 'secondary', text: 'Compare…', title: 'Compare with Git: see rows added, removed and changed since an earlier commit' });
@@ -109,7 +114,7 @@ class App {
 
     constructor(root: HTMLElement) {
         root.append(
-            h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.finder.element, this.compareButton, this.flowButton, this.exportButton),
+            h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, this.storage, h('span', { className: 'spacer' }), this.finder.element, this.compareButton, this.flowButton, this.exportButton),
             h('div', { className: 'sqlbar' }, this.editor.element, this.historyButton, h('div', { className: 'run' }, this.runButton, this.status)),
             this.progress.element,
             this.chips,
@@ -241,6 +246,10 @@ class App {
         void engine('main', 'describe', { sql: 'SELECT * FROM this' }).then(r => { if (r.ok) { this.fileColumns = r.result.columns as Column[]; } });
         this.picker.replaceChildren(...(options ?? []).map(o => h('option', { value: o, text: o })));
         if (current) { this.picker.value = current; }
+        const storage = file?.storage;
+        this.storage.hidden = !storage;
+        this.storage.textContent = storage ? `DuckDB ${isNewStorage(storage) ? '2.0' : '1.x'} format` : '';
+        this.storage.title = storage && isNewStorage(storage) ? 'DuckDB 1.x can\'t open this file. Export can save a copy that it can.' : `DuckDB ${storage} and later can open this file.`;
         this.renderNotice();
     }
 
@@ -798,6 +807,12 @@ class App {
             { label: 'Save as Parquet…', disabled: none, run: () => exportAs('parquet') },
             { label: 'Save as JSON…', disabled: none, run: () => exportAs('json') },
             { label: 'Save as Excel Workbook…', disabled: none, run: () => exportAs('xlsx') },
+            ...(this.file?.storage ? [
+                'separator' as const,
+                isNewStorage(this.file.storage)
+                    ? { label: 'Save Database for DuckDB 1.x…', run: () => post({ type: 'convert', to: '1' }) }
+                    : { label: 'Save Database in DuckDB 2.0 Format…', run: () => post({ type: 'convert', to: '2' }) },
+            ] : []),
             'separator',
             { label: `Copy as Markdown Table${rows > COPY_ROWS ? ` (first ${formatCount(COPY_ROWS)} rows)` : ''}`, disabled: none, run: () => void this.copyMarkdown() },
             { label: 'Copy SQL', run: () => post({ type: 'copy', text: this.sqlBox.value, what: 'the query' }) },
