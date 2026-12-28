@@ -277,6 +277,10 @@ impl From<duckdb::Error> for Failure {
                  columns, or aggregate before sorting."
             );
         }
+        if text.contains("read_xlsx: Failed to parse cell") {
+            text += "\n\nThe column starts with a number or an empty cell and has text further down. In SQL, \
+                     read_xlsx(…, all_varchar = true) reads every column as text.";
+        }
         if text.contains("Deprecated lambda arrow") {
             text = "This query writes a lambda as x -> x + 1, which DuckDB 2.0 no longer reads. Write it as lambda x: x + 1.".into();
         }
@@ -394,7 +398,11 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
             };
             info["sheets"] = json!(sheets);
             info["sheet"] = json!(sheet);
-            format!("read_xlsx({}, sheet = {})", literal(path), literal(&sheet))
+            if p["mixed"].as_bool().unwrap_or(false) {
+                mixed_sheet(conn, path, &sheet)?
+            } else {
+                format!("read_xlsx({}, sheet = {})", literal(path), literal(&sheet))
+            }
         }
         "sqlite" | "duckdb" => {
             let alias = attach(conn, path, format, attached)?;
@@ -423,6 +431,60 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
     ))?;
     info["source"] = json!(source);
     Ok((info, Vec::new()))
+}
+
+/// SQL for a sheet whose columns may mix text with numbers or dates. DuckDB types a column by its
+/// first cell (an empty one counts as a number) and then fails on text further down. Here every
+/// cell is read as text, and only columns whose values all fit DuckDB's type are converted back.
+fn mixed_sheet(conn: &Connection, path: &str, sheet: &str) -> Result<String, Failure> {
+    let strict = format!("read_xlsx({}, sheet = {})", literal(path), literal(sheet));
+    let text = format!(
+        "read_xlsx({}, sheet = {}, all_varchar = true)",
+        literal(path),
+        literal(sheet)
+    );
+    // A formula that returns "" counts as an empty cell. Excel stores dates and times as days
+    // since 1899-12-30, exact to the millisecond.
+    let typed: Vec<(String, String)> = describe(conn, &format!("SELECT * FROM {strict}"))?
+        .iter()
+        .filter_map(|column| {
+            let name = ident(column["name"].as_str()?);
+            let number = format!("TRY_CAST(nullif({name}, '') AS DOUBLE)");
+            let time = format!("make_timestamp_ms(round(({number} - 25569) * 86400000)::BIGINT)");
+            let value = match column["type"].as_str()? {
+                "DOUBLE" => number,
+                "BOOLEAN" => format!("{number} <> 0"),
+                "DATE" => format!("{time}::DATE"),
+                "TIME" => format!("{time}::TIME"),
+                "TIMESTAMP" => time,
+                _ => return None,
+            };
+            Some((name, value))
+        })
+        .collect();
+    if typed.is_empty() {
+        return Ok(strict);
+    }
+    let checks: Vec<String> = typed
+        .iter()
+        .map(|(name, value)| format!("count(nullif({name}, '')) = count({value})"))
+        .collect();
+    let fits: Vec<bool> = conn.query_row(
+        &format!("SELECT {} FROM {text}", checks.join(", ")),
+        [],
+        |r| (0..typed.len()).map(|i| r.get(i)).collect(),
+    )?;
+    let converted: Vec<String> = typed
+        .iter()
+        .zip(fits)
+        .filter(|(_, fits)| *fits)
+        .map(|((name, value), _)| format!("{value} AS {name}"))
+        .collect();
+    Ok(if converted.is_empty() {
+        text
+    } else {
+        format!("(SELECT * REPLACE ({}) FROM {text})", converted.join(", "))
+    })
 }
 
 fn attach(
