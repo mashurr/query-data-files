@@ -18,6 +18,7 @@ use duckdb::{Config, Connection, InterruptHandle};
 use serde_json::{Value, json};
 
 use crate::protocol::{Frame, read_frame, write_frame};
+use crate::repair::{self, Repaired, Repairs};
 use crate::sql::{
     check_user_statement, extension_list, ident, json_type, literal, safe_name, table_label,
     trim_statement,
@@ -260,9 +261,9 @@ fn run_session(
     }
 }
 
-struct Failure {
-    kind: &'static str,
-    message: String,
+pub struct Failure {
+    pub kind: &'static str,
+    pub message: String,
 }
 
 impl From<duckdb::Error> for Failure {
@@ -328,6 +329,7 @@ fn handle(conn: &Connection, request: &Request, attached: &Mutex<Attached>) -> R
         "open" => open(conn, p, attached),
         "query" => query(conn, p),
         "rows" => rows(conn, p),
+        "rejects" => rejects(conn, p),
         "page" => page(conn, p),
         "export" => export(conn, p),
         "drop" => {
@@ -385,11 +387,30 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
     let path = str_param(p, "path")?;
     let format = str_param(p, "format")?;
     let mut info = json!({ "format": format });
+    let wants = |repair: &str| {
+        p["repairs"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|r| r == repair))
+    };
+    let repairs = Repairs {
+        // Leaving out bad lines would also leave out readable ones with a wrongly guessed type
+        types: wants("types") || wants("lines"),
+        lines: wants("lines"),
+    };
     let source = match format {
-        "csv" => format!("read_csv({}, {CSV_LIMITS})", literal(path)),
-        "tsv" => format!("read_csv({}, delim = '\t', {CSV_LIMITS})", literal(path)),
+        "csv" | "tsv" => {
+            let options = match repair::separator_line(path) {
+                Some(c) => format!(
+                    "skip = 1, delim = {}, {CSV_LIMITS}",
+                    literal(&c.to_string())
+                ),
+                None if format == "tsv" => format!("delim = '\t', {CSV_LIMITS}"),
+                None => CSV_LIMITS.to_string(),
+            };
+            repaired(repair::csv(conn, path, &options, repairs)?, &mut info)
+        }
         "parquet" => format!("read_parquet({})", literal(path)),
-        "json" => format!("read_json({})", literal(path)),
+        "json" => repaired(repair::json(conn, path, repairs)?, &mut info),
         "xlsx" => {
             let sheets = xlsx::sheet_names(path).map_err(bad_request)?;
             let sheet = p["sheet"]
@@ -401,8 +422,8 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
             };
             info["sheets"] = json!(sheets);
             info["sheet"] = json!(sheet);
-            if p["mixed"].as_bool().unwrap_or(false) {
-                mixed_sheet(conn, path, &sheet)?
+            if repairs.types {
+                repaired(repair::sheet(conn, path, &sheet)?, &mut info)
             } else {
                 format!("read_xlsx({}, sheet = {})", literal(path), literal(&sheet))
             }
@@ -437,58 +458,28 @@ fn open(conn: &Connection, p: &Value, attached: &Mutex<Attached>) -> Reply {
     Ok((info, Vec::new()))
 }
 
-/// SQL for a sheet whose columns may mix text with numbers or dates. DuckDB types a column by its
-/// first cell (an empty one counts as a number) and then fails on text further down. Here every
-/// cell is read as text, and only columns whose values all fit DuckDB's type are converted back.
-fn mixed_sheet(conn: &Connection, path: &str, sheet: &str) -> Result<String, Failure> {
-    let strict = format!("read_xlsx({}, sheet = {})", literal(path), literal(sheet));
-    let text = format!(
-        "read_xlsx({}, sheet = {}, all_varchar = true)",
-        literal(path),
-        literal(sheet)
-    );
-    // A formula that returns "" counts as an empty cell. Excel stores dates and times as days
-    // since 1899-12-30, exact to the millisecond.
-    let typed: Vec<(String, String)> = describe(conn, &format!("SELECT * FROM {strict}"))?
-        .iter()
-        .filter_map(|column| {
-            let name = ident(column["name"].as_str()?);
-            let number = format!("TRY_CAST(nullif({name}, '') AS DOUBLE)");
-            let time = format!("make_timestamp_ms(round(({number} - 25569) * 86400000)::BIGINT)");
-            let value = match column["type"].as_str()? {
-                "DOUBLE" => number,
-                "BOOLEAN" => format!("{number} <> 0"),
-                "DATE" => format!("{time}::DATE"),
-                "TIME" => format!("{time}::TIME"),
-                "TIMESTAMP" => time,
-                _ => return None,
-            };
-            Some((name, value))
-        })
-        .collect();
-    if typed.is_empty() {
-        return Ok(strict);
+fn repaired(file: Repaired, info: &mut Value) -> String {
+    if !file.notes.is_empty() {
+        info["notes"] = json!(file.notes);
     }
-    let checks: Vec<String> = typed
-        .iter()
-        .map(|(name, value)| format!("count(nullif({name}, '')) = count({value})"))
-        .collect();
-    let fits: Vec<bool> = conn.query_row(
-        &format!("SELECT {} FROM {text}", checks.join(", ")),
-        [],
-        |r| (0..typed.len()).map(|i| r.get(i)).collect(),
-    )?;
-    let converted: Vec<String> = typed
-        .iter()
-        .zip(fits)
-        .filter(|(_, fits)| *fits)
-        .map(|((name, value), _)| format!("{value} AS {name}"))
-        .collect();
-    Ok(if converted.is_empty() {
-        text
-    } else {
-        format!("(SELECT * REPLACE ({}) FROM {text})", converted.join(", "))
-    })
+    file.source
+}
+
+/// Lines of the open file that were left out because they don't fit the table
+fn rejects(conn: &Connection, p: &Value) -> Reply {
+    let limit = p["limit"].as_u64().unwrap_or(20);
+    let sql = format!(
+        "WITH bad AS (SELECT line, any_value(csv_line) AS text, any_value(error_message) AS why FROM reject_errors GROUP BY line)
+         SELECT count(*) OVER () AS total, line, text, why FROM bad ORDER BY line LIMIT {limit}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut total = 0i64;
+    let rows = stmt.query_map([], |r| {
+        total = r.get(0)?;
+        Ok(json!({ "line": r.get::<_, i64>(1)?, "text": r.get::<_, Option<String>>(2)?, "why": r.get::<_, Option<String>>(3)? }))
+    })?;
+    let lines = rows.collect::<Result<Vec<_>, _>>()?;
+    Ok((json!({ "total": total, "lines": lines }), Vec::new()))
 }
 
 fn attach(
@@ -667,7 +658,7 @@ fn export(conn: &Connection, p: &Value) -> Reply {
     Ok((json!({ "rows": written }), Vec::new()))
 }
 
-fn describe(conn: &Connection, table: &str) -> Result<Vec<Value>, Failure> {
+pub fn describe(conn: &Connection, table: &str) -> Result<Vec<Value>, Failure> {
     let mut stmt = conn.prepare(&format!("DESCRIBE {table}"))?;
     let rows = stmt.query_map([], |r| {
         Ok(json!({ "name": r.get::<_, String>(0)?, "type": r.get::<_, String>(1)? }))

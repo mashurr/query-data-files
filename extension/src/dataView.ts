@@ -5,6 +5,7 @@ import * as path from 'path';
 import { Engine, EngineClient } from './engine';
 import { formatOf } from './formats';
 import { Column, EngineReply, HostMessage, Lane, OpenedFile, ViewInit, ViewMessage } from './shared/protocol';
+import { Repair, isUtf8, repairFor, toUtf8 } from './repair';
 import { ViewEngine } from './viewEngine';
 import { extract, pickRevision } from './git';
 
@@ -25,12 +26,14 @@ export type ViewSource =
 /** One table view in a webview: a data file opened as `this`, or the results of a .sql file */
 export class DataView implements EngineClient, vscode.Disposable {
     private readonly lanes: ViewEngine;
-    /** Earlier versions extracted for comparing, deleted with the view */
+    /** Earlier versions to compare with and converted copies, deleted with the view */
     private readonly scratch: string[] = [];
     private file: OpenedFile | undefined;
     private problem: string | undefined;
-    /** The open sheet is read with its mixed columns as text */
-    private mixed = false;
+    /** What it took to read the file as it is now on disk */
+    private readonly repairs = new Set<Repair>();
+    /** A UTF-8 copy, when the file itself is in another encoding */
+    private readFrom: string | undefined;
     private ready = false;
     private readonly disposables: vscode.Disposable[] = [];
     private changeTimer: NodeJS.Timeout | undefined;
@@ -102,6 +105,7 @@ export class DataView implements EngineClient, vscode.Disposable {
                 break;
             case 'openTable':
                 if (this.source.kind === 'file') {
+                    this.repairs.clear();
                     await this.openFile(m.table, m.sheet);
                     this.post({ type: 'opened', file: this.file, problem: this.problem });
                 }
@@ -126,14 +130,32 @@ export class DataView implements EngineClient, vscode.Disposable {
     }
 
     private async request(lane: Lane, method: string, params: Record<string, unknown>): Promise<EngineReply> {
-        const reply = await this.lanes.request(lane, method, params);
-        // A sheet column that mixes text and numbers: open the sheet again with those columns as text
-        if (!reply.ok && this.file?.format === 'xlsx' && !this.mixed && reply.error.message.includes('read_xlsx: Failed to parse cell')) {
-            await this.openFile(undefined, this.file.sheet, true);
-            this.post({ type: 'opened', file: this.file, problem: this.problem });
-            return this.lanes.request(lane, method, params);
+        let reply = await this.lanes.request(lane, method, params);
+        // A file DuckDB can't read as it is: open it again the way its message calls for
+        while (!reply.ok && lane === 'main' && this.file?.source) {
+            const repair = repairFor(this.file.format, this.readFrom ?? this.file.path, reply.error.message);
+            if (!repair || this.repairs.has(repair)) { break; }
+            const before = this.file;
+            await this.addRepair(repair);
+            await this.openFile(undefined, before.sheet);
+            if (this.problem) {
+                // The first message says more about the file than a failed repair
+                this.problem = undefined;
+                this.file = before;
+                break;
+            }
+            this.post({ type: 'opened', file: this.file });
+            reply = await this.lanes.request(lane, method, params);
         }
         return reply;
+    }
+
+    private async addRepair(repair: Repair) {
+        this.repairs.add(repair);
+        // Leaving out bad lines would also leave out every line DuckDB can't decode
+        if (repair === 'lines' && this.source.kind === 'file' && !this.repairs.has('encoding') && !await isUtf8(this.source.uri.fsPath)) {
+            this.repairs.add('encoding');
+        }
     }
 
     private async sendInit() {
@@ -151,9 +173,8 @@ export class DataView implements EngineClient, vscode.Disposable {
         this.post(init);
     }
 
-    private async openFile(table?: string, sheet?: string, mixed = false) {
+    private async openFile(table?: string, sheet?: string) {
         if (this.source.kind !== 'file') { return; }
-        this.mixed = mixed;
         const file = this.source.uri.fsPath;
         this.problem = undefined;
         const format = formatOf(file);
@@ -168,7 +189,26 @@ export class DataView implements EngineClient, vscode.Disposable {
             return;
         }
         await this.engine.allow(file).catch(() => undefined);
-        const reply = await this.lanes.request('main', 'open', { path: file, format, table, sheet, mixed });
+        const notes: string[] = [];
+        this.readFrom = undefined;
+        let reply: EngineReply;
+        for (;;) {
+            if (this.repairs.has('encoding') && !this.readFrom) {
+                const copy = this.scratchFile(file);
+                try {
+                    notes.push(`This file isn't UTF-8, so it's read as ${await toUtf8(file, copy)}.`);
+                    this.readFrom = copy;
+                } catch (err) {
+                    this.problem = `Couldn't convert this file to UTF-8: ${err instanceof Error ? err.message : err}`;
+                    return;
+                }
+            }
+            const from = this.readFrom ?? file;
+            reply = await this.lanes.request('main', 'open', { path: from, format, table, sheet, repairs: [...this.repairs] });
+            const repair = reply.ok ? undefined : repairFor(format, from, reply.error.message);
+            if (!repair || this.repairs.has(repair)) { break; }
+            await this.addRepair(repair);
+        }
         if (!reply.ok) {
             this.problem = reply.error.message;
             this.file = { name: path.basename(file), path: file, format, source: null };
@@ -179,7 +219,15 @@ export class DataView implements EngineClient, vscode.Disposable {
         this.file = {
             name: path.basename(file), path: file, format, source: (r.source as string | null) ?? null,
             tables: r.tables, table: r.table, sheets: r.sheets, sheet: r.sheet, alias: r.alias,
+            notes: [...notes, ...(r.notes ?? [])], skipsLines: this.repairs.has('lines') && format !== 'json',
         };
+    }
+
+    /** A temporary file deleted with the view */
+    private scratchFile(like: string): string {
+        const file = path.join(this.engine.scratchDir(), `${crypto.randomUUID()}${path.extname(like)}`);
+        this.scratch.push(file);
+        return file;
     }
 
     /** Opens an earlier git version of the file next to the current one, for the webview to compare */
@@ -189,10 +237,17 @@ export class DataView implements EngineClient, vscode.Disposable {
         try {
             const revision = await pickRevision(file);
             if (!revision) { return; }
-            const old = path.join(this.engine.scratchDir(), `${crypto.randomUUID()}${path.extname(file)}`);
-            this.scratch.push(old);
+            let old = this.scratchFile(file);
             await extract(file, revision.rev, old);
-            const reply = await this.lanes.request('diff', 'open', { path: old, format: this.file.format, table: this.file.table, sheet: this.file.sheet, mixed: true });
+            // The earlier version is read the way the current one is; a sheet is always checked, as reading it is quick
+            const repairs = new Set(this.repairs);
+            if (this.file.format === 'xlsx') { repairs.add('types'); }
+            if (repairs.has('encoding')) {
+                const copy = this.scratchFile(file);
+                await toUtf8(old, copy);
+                old = copy;
+            }
+            const reply = await this.lanes.request('diff', 'open', { path: old, format: this.file.format, table: this.file.table, sheet: this.file.sheet, repairs: [...repairs] });
             if (!reply.ok) { throw new Error(`That version can't be read: ${reply.error.message}`); }
             const source = reply.result.source as string | null;
             if (!source) { throw new Error(`That version has no ${this.file.table ? `table ${this.file.table}` : 'data'}.`); }
@@ -209,6 +264,7 @@ export class DataView implements EngineClient, vscode.Disposable {
         if (!this.ready || this.disposed) { return; }
         void (async () => {
             if (this.source.kind === 'file') {
+                this.repairs.clear();
                 await this.openFile(this.file?.table, this.file?.sheet);
                 this.post({ type: 'opened', file: this.file, problem: this.problem });
             }

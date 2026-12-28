@@ -38,9 +38,12 @@ export class Engine implements vscode.Disposable {
     private readonly clients = new Set<EngineClient>();
     private info: { version: string; extensions: Record<string, boolean> } | undefined;
     private readonly output: vscode.OutputChannel;
+    private readonly scratchRoot: string;
 
     constructor(private readonly context: vscode.ExtensionContext) {
         this.output = vscode.window.createOutputChannel('Query Data Files');
+        this.scratchRoot = path.join(context.globalStorageUri.fsPath, 'scratch');
+        this.clearOldScratch();
     }
 
     get version(): string | undefined { return this.info?.version; }
@@ -59,10 +62,21 @@ export class Engine implements vscode.Disposable {
         return dirs.map(d => d.endsWith(path.sep) ? d : d + path.sep);
     }
 
+    /** Temporary files of this window, deleted when it closes */
     scratchDir(): string {
-        const dir = path.join(this.context.globalStorageUri.fsPath, 'scratch');
+        const dir = path.join(this.scratchRoot, String(process.pid));
         fs.mkdirSync(dir, { recursive: true });
         return dir;
+    }
+
+    /** Deletes what windows that crashed left behind */
+    private clearOldScratch() {
+        let names: string[] = [];
+        try { names = fs.readdirSync(this.scratchRoot); } catch { return; }
+        for (const name of names) {
+            if (name === String(process.pid) || (/^\d+$/.test(name) && isRunning(Number(name)))) { continue; }
+            fs.rm(path.join(this.scratchRoot, name), { recursive: true, force: true }, () => undefined);
+        }
     }
 
     /** Lets DuckDB read a file outside the workspace; the engine restarts to widen its allow-list */
@@ -201,7 +215,18 @@ export class Engine implements vscode.Disposable {
     dispose() {
         this.stopping = true;
         this.child?.kill();
+        // The window may be closing, which wouldn't wait for an asynchronous delete
+        try { fs.rmSync(path.join(this.scratchRoot, String(process.pid)), { recursive: true, force: true }); } catch { /* cleared by the next window */ }
         this.output.dispose();
+    }
+}
+
+function isRunning(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return (err as NodeJS.ErrnoException).code === 'EPERM';
     }
 }
 

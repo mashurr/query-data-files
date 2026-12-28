@@ -119,6 +119,26 @@ textarea.sql {
     color: var(--vscode-foreground);
 }
 
+.notice {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0 10px 8px;
+    padding: 5px 6px 5px 10px;
+    border-radius: 2px;
+    background: var(--vscode-inputValidation-infoBackground);
+    border: 1px solid var(--vscode-inputValidation-infoBorder, transparent);
+}
+.notice summary { cursor: pointer; }
+.notice pre {
+    margin: 4px 0 2px;
+    max-height: 160px;
+    overflow: auto;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+}
+
 .content { flex: 1; min-height: 0; position: relative; border-top: 1px solid var(--vscode-panel-border, transparent); }
 
 /* Grid */
