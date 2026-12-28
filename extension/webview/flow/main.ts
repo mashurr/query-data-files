@@ -8,6 +8,7 @@ import {
 } from '../../src/shared/flow';
 import { formatCount, formatMs, h } from '../shared/dom';
 import { showMenu } from '../shared/menu';
+import { ProgressBar } from '../shared/progress';
 import { cancel, engine, onRawMessage, postRaw } from '../shared/rpc';
 import { decode, Decoded } from '../shared/values';
 import { ChartSettings, ChartView } from '../data/chart';
@@ -64,6 +65,7 @@ class FlowApp {
     private readonly canvasHost = h('div', { className: 'canvas-host' });
     private readonly inspectorHost = h('aside', { className: 'inspector', 'aria-label': 'Step settings' });
     private readonly previewHead = h('div', { className: 'preview-head' });
+    private readonly progress = new ProgressBar('main');
     private readonly previewTabs = h('div', { className: 'tabs', role: 'tablist' });
     private readonly previewGrid = h('div', { className: 'content' });
     private readonly previewChart = h('div', { className: 'content', hidden: true });
@@ -85,7 +87,7 @@ class FlowApp {
         const zoomIn = this.toolButton('+', 'Zoom in (Ctrl+wheel)', () => this.zoomBy(1.2));
         const copy = this.toolButton('Copy SQL', 'Copy the SQL for the selected step and everything before it', () => this.copySql());
         const openSql = this.toolButton('Open as SQL', 'Open the selected step\'s SQL in a new editor', () => this.openSql());
-        const preview = h('section', { className: 'preview', 'aria-label': 'Preview' }, this.previewHead, this.previewTabs, this.previewMessage, this.previewGrid, this.previewChart, this.previewSql);
+        const preview = h('section', { className: 'preview', 'aria-label': 'Preview' }, this.previewHead, this.previewTabs, this.progress.element, this.previewMessage, this.previewGrid, this.previewChart, this.previewSql);
         root.append(
             h('div', { className: 'toolbar' }, this.title, add, tidy, fit, zoomOut, this.zoomLabel, zoomIn, h('span', { className: 'spacer' }), this.note, copy, openSql),
             this.banner,
@@ -671,6 +673,7 @@ class FlowApp {
 
     private async preview() {
         const token = ++this.previewToken;
+        this.progress.stop();
         this.renderPreviewTabs();
         this.previewMessage.hidden = true;
         const step = this.step(this.selected);
@@ -711,8 +714,10 @@ class FlowApp {
                 await engine('main', 'query', { sql, name: 'setup'});
             }
             const name = `p${this.nextPreview++ % PREVIEW_CACHE}`;
+            this.progress.start();
             const reply = await engine('main', 'query', { sql: state.sql, name, pageSize: PAGE_ROWS });
             if (token !== this.previewToken) { return; }
+            this.progress.stop();
             if (!reply.ok) {
                 this.previewHead.textContent = `Preview of ${step.id}`;
                 if (reply.error.kind !== 'cancelled') {

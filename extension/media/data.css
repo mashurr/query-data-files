@@ -81,6 +81,8 @@ textarea.sql {
     border: 1px solid var(--vscode-input-border, transparent);
     border-radius: 2px;
 }
+.progress { height: 2px; margin: -2px 0 2px; }
+.progress div { height: 100%; width: 0; background: var(--vscode-progressBar-background); transition: width 0.2s linear; }
 .run { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 84px; }
 .run .status {
     color: var(--vscode-descriptionForeground);

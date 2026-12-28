@@ -4,6 +4,7 @@
 import { Column, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
 import { formatCount, formatMs, h } from '../shared/dom';
 import { showMenu } from '../shared/menu';
+import { ProgressBar } from '../shared/progress';
 import { cancel, engine, loadState, onHostMessage, post, saveState } from '../shared/rpc';
 import { trimStatement, valueLiteral } from '../shared/sqltext';
 import { Decoded, decode, formatValue } from '../shared/values';
@@ -60,6 +61,7 @@ class App {
     private readonly sqlBox = h('textarea', { className: 'sql', spellcheck: 'false', 'aria-label': 'SQL query', rows: 1 });
     private readonly runButton = h('button', { className: 'primary', text: 'Run', title: 'Run the query (Ctrl+Enter)' });
     private readonly status = h('span', { className: 'status', role: 'status', 'aria-live': 'polite' });
+    private readonly progress = new ProgressBar('main');
     private readonly chips = h('div', { className: 'chips' });
     private readonly message = h('div', { className: 'message', hidden: true });
     /** How the file had to be read, e.g. lines that were left out */
@@ -76,6 +78,7 @@ class App {
         root.append(
             h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.compareButton, this.flowButton, this.exportButton),
             h('div', { className: 'sqlbar' }, this.sqlBox, h('div', { className: 'run' }, this.runButton, this.status)),
+            this.progress.element,
             this.chips,
             this.message,
             this.notice,
@@ -245,8 +248,13 @@ class App {
         this.runButton.title = running ? 'Stop the query' : 'Run the query (Ctrl+Enter)';
         this.runButton.className = running ? 'secondary' : 'primary';
         clearInterval(this.timer);
+        this.progress.stop();
         if (running) {
-            const tick = () => { this.status.textContent = `Running… ${formatMs(performance.now() - started)}`; };
+            this.progress.start();
+            const tick = () => {
+                const percent = this.progress.percent;
+                this.status.textContent = `${percent === undefined ? 'Running…' : `${percent}% ·`} ${formatMs(performance.now() - started)}`;
+            };
             tick();
             this.timer = window.setInterval(tick, 200);
         }

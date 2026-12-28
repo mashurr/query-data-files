@@ -14,7 +14,7 @@ use std::time::Instant;
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::ipc::writer::StreamWriter;
 use arrow::record_batch::RecordBatch;
-use duckdb::{Config, Connection, InterruptHandle};
+use duckdb::{Config, Connection, InterruptHandle, ProgressHandle};
 use serde_json::{Value, json};
 
 use crate::protocol::{Frame, read_frame, write_frame};
@@ -43,6 +43,7 @@ struct Request {
 struct Session {
     jobs: Sender<Request>,
     interrupt: Arc<InterruptHandle>,
+    progress: ProgressHandle,
 }
 
 /// Databases attached by path (SQLite and DuckDB files), shared by every session.
@@ -95,6 +96,12 @@ pub fn serve() -> io::Result<()> {
                     s.interrupt.interrupt();
                 }
                 let _ = outbox.send(ok(id, json!({}), Vec::new()));
+            }
+            "progress" => {
+                let percent = sessions
+                    .get(&session)
+                    .and_then(|s| s.progress.query_progress().percentage());
+                let _ = outbox.send(ok(id, json!({ "percent": percent }), Vec::new()));
             }
             "close" => {
                 sessions.remove(&session);
@@ -203,6 +210,10 @@ fn init(params: &Value) -> Result<(Connection, Value), String> {
         ));
         setup.push(format!("SET allowed_paths = {}", list("allowedPaths")));
         setup.push("SET enable_external_access = false".into());
+        // Sessions turn on progress tracking for themselves, after the lock
+        setup.push(
+            "SET allowed_configs = ['enable_progress_bar', 'enable_progress_bar_print']".into(),
+        );
         setup.push("SET lock_configuration = true".into());
     }
     setup.push("CREATE SCHEMA memory.qdf".into());
@@ -223,11 +234,18 @@ fn start_session(
     attached: Arc<Mutex<Attached>>,
 ) -> Result<Session, String> {
     let conn = root.try_clone().map_err(|e| message(&e))?;
+    conn.set_query_progress_tracking(true)
+        .map_err(|e| message(&e))?;
     let interrupt = conn.interrupt_handle();
+    let progress = conn.progress_handle();
     let (jobs, queue) = mpsc::channel::<Request>();
     let default_result = format!("{}_result", safe_name(name));
     thread::spawn(move || run_session(conn, queue, outbox, attached, default_result));
-    Ok(Session { jobs, interrupt })
+    Ok(Session {
+        jobs,
+        interrupt,
+        progress,
+    })
 }
 
 fn run_session(
