@@ -174,3 +174,5 @@
     border-radius: 4px;
     box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,0.3));
 }
+.field.tick { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.field.tick input { width: auto; margin: 0; }
