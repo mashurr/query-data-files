@@ -5,6 +5,7 @@ import * as path from 'path';
 import { queryableFiles } from './dataFiles';
 import { Engine, EngineClient } from './engine';
 import { formatOf } from './formats';
+import { addToHistory, historyOf } from './history';
 import { Column, EngineReply, HostMessage, Lane, OpenedFile, ViewInit, ViewMessage } from './shared/protocol';
 import { Repair, isUtf8, repairFor, toUtf8 } from './repair';
 import { ViewEngine } from './viewEngine';
@@ -121,6 +122,9 @@ export class DataView implements EngineClient, vscode.Disposable {
             case 'compare':
                 await this.compare();
                 break;
+            case 'ran':
+                if (this.source.kind === 'file') { addToHistory(this.context.workspaceState, this.source.uri, m.entry); }
+                break;
             case 'files':
                 this.post({ type: 'files', rid: m.rid, files: await queryableFiles() });
                 break;
@@ -169,6 +173,7 @@ export class DataView implements EngineClient, vscode.Disposable {
             init = {
                 type: 'init', kind: 'file', title: path.basename(this.source.uri.fsPath),
                 file: this.file, sql: 'SELECT * FROM this', problem: this.problem,
+                history: historyOf(this.context.workspaceState, this.source.uri),
             };
         } else {
             await this.runSetup(this.source.setup ?? []);

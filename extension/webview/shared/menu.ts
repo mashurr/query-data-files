@@ -4,6 +4,11 @@ import { h } from './dom';
 
 export interface MenuItem {
     label: string;
+    /** Shown on the right, e.g. a row count */
+    detail?: string;
+    /** The label is SQL */
+    code?: boolean;
+    title?: string;
     run(): void;
     disabled?: boolean;
 }
@@ -18,7 +23,7 @@ export function closeMenu() {
     open = undefined;
 }
 
-export function showMenu(x: number, y: number, items: (MenuItem | 'separator')[]) {
+export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | { heading: string })[]) {
     closeMenu();
     const menu = h('div', { className: 'menu', role: 'menu' });
     for (const item of items) {
@@ -26,7 +31,12 @@ export function showMenu(x: number, y: number, items: (MenuItem | 'separator')[]
             menu.append(h('div', { className: 'separator', role: 'separator' }));
             continue;
         }
-        const button = h('button', { role: 'menuitem', disabled: item.disabled ?? false, text: item.label });
+        if ('heading' in item) {
+            menu.append(h('div', { className: 'heading', text: item.heading }));
+            continue;
+        }
+        const button = h('button', { role: 'menuitem', disabled: item.disabled ?? false, title: item.title ?? '' },
+            h('span', { className: item.code ? 'label code' : 'label', text: item.label }), item.detail ? h('span', { className: 'detail', text: item.detail }) : null);
         button.addEventListener('click', () => { closeMenu(); item.run(); });
         menu.append(button);
     }

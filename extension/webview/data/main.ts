@@ -1,8 +1,9 @@
 // The table view: a SQL bar over a virtual grid. Clicks in the grid (sort, filter,
 // hide) become SQL in the bar, so the query on screen is always the one that ran.
 
+import { withEntry } from '../../src/shared/history';
 import { tablePath } from '../../src/shared/names';
-import { Column, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
+import { Column, HistoryEntry, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
 import { formatCount, formatMs, h } from '../shared/dom';
 import { showMenu } from '../shared/menu';
 import { ProgressBar } from '../shared/progress';
@@ -57,6 +58,8 @@ class App {
     private profiles: (Profile | undefined)[] = [];
     /** Columns of `this`, whatever the query on screen selects */
     private fileColumns: Column[] = [];
+    /** Queries that ran on this file, the latest first */
+    private history: HistoryEntry[] = [];
     private readonly described = new Map<string, Promise<Column[]>>();
 
     private readonly title = h('span', { className: 'title' });
@@ -67,6 +70,7 @@ class App {
     private readonly compareButton = h('button', { className: 'secondary', text: 'Compare with Git…', title: 'See rows added, removed and changed since an earlier commit' });
     private readonly sqlBox = h('textarea', { className: 'sql', spellcheck: 'false', 'aria-label': 'SQL query', rows: 1 });
     private readonly editor = new SqlEditor(this.sqlBox);
+    private readonly historyButton = h('button', { className: 'secondary', text: 'History ▾', title: 'Queries you ran on this file', hidden: true });
     private readonly runButton = h('button', { className: 'primary', text: 'Run', title: 'Run the query (Ctrl+Enter)' });
     private readonly status = h('span', { className: 'status', role: 'status', 'aria-live': 'polite' });
     private readonly progress = new ProgressBar('main');
@@ -85,7 +89,7 @@ class App {
     constructor(root: HTMLElement) {
         root.append(
             h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.compareButton, this.flowButton, this.exportButton),
-            h('div', { className: 'sqlbar' }, this.editor.element, h('div', { className: 'run' }, this.runButton, this.status)),
+            h('div', { className: 'sqlbar' }, this.editor.element, this.historyButton, h('div', { className: 'run' }, this.runButton, this.status)),
             this.progress.element,
             this.chips,
             this.message,
@@ -122,6 +126,7 @@ class App {
             post(this.file?.format === 'xlsx' ? { type: 'openTable', sheet: value } : { type: 'openTable', table: value });
         });
         this.exportButton.addEventListener('click', e => this.exportMenu(e.currentTarget as HTMLElement));
+        this.historyButton.addEventListener('click', () => this.historyMenu());
         this.flowButton.addEventListener('click', () => post({ type: 'newFlow' }));
         this.compareButton.addEventListener('click', () => {
             this.compareButton.disabled = true;
@@ -139,6 +144,8 @@ class App {
                 this.flowButton.hidden = m.kind !== 'file';
                 this.compareButton.hidden = m.kind !== 'file';
                 this.title.textContent = m.title;
+                this.history = m.history ?? [];
+                this.historyButton.hidden = !this.history.length;
                 this.key = m.file?.path ?? m.title;
                 this.setFile(m.file);
                 const saved = loadState<Saved>();
@@ -399,6 +406,7 @@ class App {
         this.meta.textContent = `${formatCount(result.rows)} row${result.rows === 1 ? '' : 's'} · ${formatCount(result.columns.length)} column${result.columns.length === 1 ? '' : 's'}`;
         this.status.textContent = `${formatMs(result.ms)}${result.truncated ? ` · first ${formatCount(decoded.rows)} rows shown` : ''}`;
         this.exportButton.disabled = result.direct;
+        this.remember(sql, result);
         if (this.file?.skipsLines) { void this.loadRejects(); }
 
         this.profiles = [];
@@ -414,6 +422,30 @@ class App {
         } else {
             this.grid.setProfiles([]);
         }
+    }
+
+    private remember(sql: string, result: QueryResult) {
+        if (this.kind !== 'file' || sql === DEFAULT_SQL) { return; }
+        const entry: HistoryEntry = { sql, rows: result.rows, ms: result.ms, ...(sql === this.base ? {} : { base: this.base }) };
+        this.history = withEntry(this.history, entry);
+        this.historyButton.hidden = false;
+        post({ type: 'ran', entry });
+    }
+
+    private historyMenu() {
+        const rect = this.historyButton.getBoundingClientRect();
+        showMenu(rect.right, rect.bottom + 2, [
+            { heading: `Queries on ${this.title.textContent}` },
+            ...this.history.map(entry => ({
+                label: entry.sql.replace(/\s+/g, ' ').trim(), code: true, title: entry.sql,
+                detail: `${formatCount(entry.rows)} row${entry.rows === 1 ? '' : 's'} · ${formatMs(entry.ms)}`,
+                run: () => {
+                    this.base = entry.sql;
+                    this.refine = noRefinements();
+                    void this.run();
+                },
+            })),
+        ]);
     }
 
     private resetCompareButton() {
