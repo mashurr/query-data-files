@@ -1,6 +1,7 @@
 // Query flows (.qflow.json): steps connected into a graph, compiled to one DuckDB query
 // with a named WITH block per step. Shared by the extension and the builder webview.
 
+import { tablePath } from './names';
 import { Column } from './protocol';
 
 export const FLOW_VERSION = 1;
@@ -178,8 +179,8 @@ function sourceSql(step: Step & { type: 'source' }, ctx: CompileContext, setup: 
             const alias = attachAlias(step.file);
             const attach = `ATTACH IF NOT EXISTS ${path} AS ${q(alias)} (READ_ONLY)`;
             if (!setup.includes(attach)) { setup.push(attach); }
-            const [schema, table] = step.table.includes('.') ? step.table.split('.', 2) : ['main', step.table];
-            return `SELECT * FROM ${q(alias)}.${q(schema)}.${q(table)}`;
+            const names = tablePath(step.table);
+            return `SELECT * FROM ${[alias, ...(names.length > 1 ? names : ['main', ...names])].map(q).join('.')}`;
         }
         default:
             throw new FlowError(step.id, 'Query Data Files reads .csv, .tsv, .parquet, .json, .jsonl, .xlsx, .sqlite and .duckdb files');

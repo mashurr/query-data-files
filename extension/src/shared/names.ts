@@ -11,3 +11,9 @@ const RESERVED = new Set(('ALL ANALYSE ANALYZE AND ANTI ANY ARRAY AS ASC ASOF AS
 export function ident(name: string): string {
     return /^[a-z_][a-z0-9_]*$/.test(name) && !RESERVED.has(name.toUpperCase()) ? name : `"${name.replace(/"/g, '""')}"`;
 }
+
+/** Schemas and table of a DuckDB table as the engine labels it: `orders`, `sales.targets`, `finance."2024.q1"` */
+export function tablePath(label: string): string[] {
+    const parts = label.match(/"(?:[^"]|"")*"|[^."]+/g) ?? [];
+    return parts.map(p => p.startsWith('"') ? p.slice(1, -1).replace(/""/g, '"') : p);
+}
