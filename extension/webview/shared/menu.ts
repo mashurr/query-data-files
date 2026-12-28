@@ -15,12 +15,16 @@ export interface MenuItem {
 
 let open: HTMLElement | undefined;
 let openedAt = 0;
+let opener: HTMLElement | undefined;
 // Focusing the menu can briefly blur the webview's window; that blur shouldn't close it
 const BLUR_GRACE_MS = 250;
 
-export function closeMenu() {
+/** `back` returns the focus to where it was before the menu opened, unless the choice moved it */
+export function closeMenu(back = false) {
     open?.remove();
     open = undefined;
+    if (back && (document.activeElement === document.body || !document.activeElement)) { opener?.focus({ preventScroll: true }); }
+    opener = undefined;
 }
 
 export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | { heading: string })[]) {
@@ -37,7 +41,7 @@ export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | 
         }
         const button = h('button', { role: 'menuitem', disabled: item.disabled ?? false, title: item.title ?? '' },
             h('span', { className: item.code ? 'label code' : 'label', text: item.label }), item.detail ? h('span', { className: 'detail', text: item.detail }) : null);
-        button.addEventListener('click', () => { closeMenu(); item.run(); });
+        button.addEventListener('click', () => { closeMenu(true); item.run(); });
         menu.append(button);
     }
     place(x, y, menu);
@@ -51,6 +55,7 @@ export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | 
 }
 
 function place(x: number, y: number, element: HTMLElement) {
+    opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
     document.body.append(element);
     const rect = element.getBoundingClientRect();
     element.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
@@ -66,6 +71,6 @@ export function showPanel(x: number, y: number, content: HTMLElement) {
     place(x, y, content);
 }
 
-window.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); } });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(true); } });
 window.addEventListener('mousedown', e => { if (open && !open.contains(e.target as Node)) { closeMenu(); } }, true);
 window.addEventListener('blur', () => { if (!open?.classList.contains('panel') && performance.now() - openedAt > BLUR_GRACE_MS) { closeMenu(); } });

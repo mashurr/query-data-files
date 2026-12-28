@@ -203,6 +203,7 @@ select {
 
 /* Grid */
 .grid { overflow: auto; outline: none; }
+.grid:focus-visible:not([aria-activedescendant]) { box-shadow: inset 0 0 0 1px var(--vscode-focusBorder); }
 .grid-sizer { position: relative; }
 .grid-header {
     position: sticky;

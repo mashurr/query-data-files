@@ -58,6 +58,8 @@ export interface GridActions {
 
 type Page = { columns: unknown[][] } | 'loading' | 'failed';
 
+let grids = 0;
+
 export class Grid {
     private data: GridData | undefined;
     private widths: number[] = [];
@@ -75,6 +77,7 @@ export class Grid {
     private readonly sizer: HTMLElement;
     private showProfiles = true;
     private measuredChar = 0;
+    private readonly activeId = `cell-${++grids}`;
 
     constructor(private readonly scroller: HTMLElement, private readonly actions: GridActions) {
         scroller.classList.add('grid');
@@ -184,6 +187,8 @@ export class Grid {
         let x = NUMBER_WIDTH;
         for (const w of this.widths) { this.offsets.push(x); x += w; }
         const rows = this.data?.rows ?? 0;
+        this.scroller.setAttribute('aria-rowcount', String(rows + 1));
+        this.scroller.setAttribute('aria-colcount', String(this.widths.filter(Boolean).length));
         this.sizer.style.width = `${x}px`;
         this.sizer.style.height = `${this.headerHeight() + this.bodyHeight()}px`;
         this.header.style.height = `${this.headerHeight()}px`;
@@ -288,7 +293,7 @@ export class Grid {
         const on = this.filtered.has(name);
         const icon = svg('svg', { viewBox: '0 0 14 14', width: 12, height: 12, 'aria-hidden': 'true' });
         icon.append(svg('path', { d: 'M1.5 2.5h11L8.4 7.3v4.2l-2.8-1.4V7.3z' }));
-        const button = h('button', { className: `hfilter${on ? ' on' : ''}`, title: `Filter ${name}`, 'aria-label': `Filter ${name}`, 'aria-pressed': String(on) });
+        const button = h('button', { className: `hfilter${on ? ' on' : ''}`, title: `Filter ${name}`, 'aria-label': `Filter ${name}`, 'aria-pressed': String(on), tabindex: '-1' });
         button.append(icon);
         // On press, like sorting: the header can redraw before the release
         button.addEventListener('mousedown', e => { if (e.button === 0) { e.preventDefault(); e.stopPropagation(); this.actions.filterMenu!(column, button.getBoundingClientRect()); } });
@@ -307,7 +312,7 @@ export class Grid {
         const rows: HTMLElement[] = [];
         for (let r = first; r < last; r++) {
             const page = this.page(r);
-            const row = h('div', { className: 'row', role: 'row', 'data-row': r, style: `top:${this.rowY(r)}px` },
+            const row = h('div', { className: 'row', role: 'row', 'data-row': r, 'aria-rowindex': r + 2, style: `top:${this.rowY(r)}px` },
                 h('div', { className: 'cell number', text: (r + 1).toLocaleString('en-US') }));
             const cells = new Map<number, HTMLElement>();
             for (const c of columns) {
@@ -322,7 +327,10 @@ export class Grid {
                     cell.classList.add('pending');
                     if (page === 'failed') { cell.textContent = '—'; }
                 }
-                if (this.selected?.row === r && this.selected.column === c) { cell.classList.add('selected'); }
+                if (this.selected?.row === r && this.selected.column === c) {
+                    cell.classList.add('selected');
+                    cell.id = this.activeId;
+                }
                 row.append(cell);
                 cells.set(c, cell);
             }
@@ -332,6 +340,8 @@ export class Grid {
             rows.push(row);
         }
         this.body.replaceChildren(...rows);
+        // Screen readers follow the selected cell while the grid keeps the focus
+        if (this.body.querySelector('.cell.selected')) { this.scroller.setAttribute('aria-activedescendant', this.activeId); } else { this.scroller.removeAttribute('aria-activedescendant'); }
     }
 
     private fillCell(cell: HTMLElement, value: unknown, type: DataType) {
@@ -382,6 +392,7 @@ export class Grid {
     private clickCell(e: MouseEvent) {
         const cell = this.cellAt(e.target);
         if (!cell) { return; }
+        this.scroller.focus({ preventScroll: true });
         this.selected = { row: cell.row, column: cell.column };
         this.schedule();
     }
@@ -396,30 +407,71 @@ export class Grid {
     }
 
     private key(e: KeyboardEvent) {
-        if (!this.selected || !this.data) { return; }
+        const data = this.data;
+        // Keys in the header's buttons are theirs
+        if (!data || !data.rows || e.target !== this.scroller || e.altKey && e.key !== 'ArrowDown') { return; }
+        const jump = e.ctrlKey || e.metaKey;
+        const last = { row: data.rows - 1, column: data.columns.length - 1 }, first = { row: 0, column: data.hidden ?? 0 };
+        if (!this.selected) {
+            if (!/^(Arrow|Home|End|Page)/.test(e.key)) { return; }
+            // The first key press picks a cell on screen; the ones after it move
+            e.preventDefault();
+            this.moveTo(Math.min(last.row, Math.ceil(this.topRow())), this.visibleColumns().find(c => this.offsets[c] >= this.scroller.scrollLeft + NUMBER_WIDTH) ?? first.column);
+            return;
+        }
         let { row, column } = this.selected;
+        const page = Math.max(1, this.viewport().visible - 1);
         switch (e.key) {
-            case 'ArrowDown': row = Math.min(this.data.rows - 1, row + 1); break;
-            case 'ArrowUp': row = Math.max(0, row - 1); break;
-            case 'ArrowRight': column = Math.min(this.data.columns.length - 1, column + 1); break;
-            case 'ArrowLeft': column = Math.max(0, column - 1); break;
-            case 'PageDown': row = Math.min(this.data.rows - 1, row + Math.floor(this.scroller.clientHeight / ROW_HEIGHT)); break;
-            case 'PageUp': row = Math.max(0, row - Math.floor(this.scroller.clientHeight / ROW_HEIGHT)); break;
+            case 'ArrowDown':
+                if (e.altKey) { this.keyFilter(column); e.preventDefault(); return; }
+                row = jump ? last.row : row + 1;
+                break;
+            case 'ArrowUp': row = jump ? first.row : row - 1; break;
+            case 'ArrowRight': column = jump ? last.column : column + 1; break;
+            case 'ArrowLeft': column = jump ? first.column : column - 1; break;
+            case 'PageDown': row += page; break;
+            case 'PageUp': row -= page; break;
+            case 'Home': column = first.column; if (jump) { row = first.row; } break;
+            case 'End': column = last.column; if (jump) { row = last.row; } break;
+            case 'Escape': this.selected = undefined; this.schedule(); return;
+            case 'ContextMenu': this.keyMenu(); e.preventDefault(); return;
+            case 'F10':
+                if (e.shiftKey) { this.keyMenu(); e.preventDefault(); }
+                return;
             case 'c':
-                if (e.ctrlKey || e.metaKey) {
-                    const page = this.pages.get(Math.floor(row / PAGE_ROWS));
-                    if (typeof page === 'object') {
-                        this.actions.copyCell({ row, column, value: page.columns[column]?.[row % PAGE_ROWS] });
-                    }
+                if (jump) {
+                    const cell = this.cell(row, column);
+                    if (cell) { this.actions.copyCell(cell); }
                     e.preventDefault();
                 }
                 return;
             default: return;
         }
         e.preventDefault();
+        this.moveTo(Math.max(first.row, Math.min(last.row, row)), Math.max(first.column, Math.min(last.column, column)));
+    }
+
+    private moveTo(row: number, column: number) {
         this.selected = { row, column };
         this.reveal(row, column);
         this.schedule();
+    }
+
+    private cell(row: number, column: number): CellRef | undefined {
+        const page = this.pages.get(Math.floor(row / PAGE_ROWS));
+        return typeof page === 'object' ? { row, column, value: page.columns[column]?.[row % PAGE_ROWS] } : undefined;
+    }
+
+    /** The menu of the selected cell, for the keyboard's menu key */
+    private keyMenu() {
+        const box = this.body.querySelector('.cell.selected')?.getBoundingClientRect();
+        const cell = this.selected && this.cell(this.selected.row, this.selected.column);
+        if (box && cell) { this.actions.cellMenu(cell, box.left + 8, box.bottom); }
+    }
+
+    private keyFilter(column: number) {
+        const button = this.header.querySelector(`.hcell[data-col="${column}"] .hfilter`);
+        if (button) { this.actions.filterMenu?.(column, button.getBoundingClientRect()); }
     }
 
     private reveal(row: number, column: number) {
@@ -429,8 +481,9 @@ export class Grid {
         if (row < topRow) { this.scrollToRow(row); }
         if (row >= topRow + visible) { this.scrollToRow(row - visible + 1); }
         const left = this.offsets[column], right = left + this.widths[column];
-        if (left - NUMBER_WIDTH < s.scrollLeft) { s.scrollLeft = left - NUMBER_WIDTH; }
+        // A column wider than the view shows its start
         if (right > s.scrollLeft + s.clientWidth) { s.scrollLeft = right - s.clientWidth; }
+        if (left - NUMBER_WIDTH < s.scrollLeft) { s.scrollLeft = left - NUMBER_WIDTH; }
     }
 
     private startResize(e: MouseEvent, column: number) {
