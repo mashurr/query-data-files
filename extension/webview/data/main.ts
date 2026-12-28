@@ -17,6 +17,7 @@ import { ChartSettings, ChartView, Pick, isIdLike } from './chart';
 import { DiffView } from './diff';
 import { edgeText, openFilter } from './filterPanel';
 import { copyCells } from './clipboard';
+import { ColumnFinder, FoundColumn } from './columnFinder';
 import { CellRange, CellRef, Grid, PAGE_ROWS } from './grid';
 import { Profile, computeProfiles, kindOf, resultTable } from './profile';
 import { Filter, Refinements, compose, describe, isHeaderFilter, noRefinements } from './refine';
@@ -26,6 +27,8 @@ const COPY_ROWS = 1000;
 const MAX_SQL_ROWS = 12;
 const SELECTION_MS = 120;
 const MAX_TOTALS = 3;
+/** From this many columns on, a table rarely fits the screen and gets the Find column box */
+const MANY_COLUMNS = 10;
 
 type View = 'table' | 'chart' | 'changes';
 
@@ -71,14 +74,21 @@ class App {
     private readonly picker = h('select', { className: 'picker', 'aria-label': 'Table' });
     private readonly meta = h('span', { className: 'meta' });
     private readonly exportButton = h('button', { className: 'secondary', text: 'Export ▾', title: 'Save or copy the result' });
-    private readonly flowButton = h('button', { className: 'secondary', text: 'Open in Query Builder', title: 'Start a query flow that reads this file' });
-    private readonly compareButton = h('button', { className: 'secondary', text: 'Compare with Git…', title: 'See rows added, removed and changed since an earlier commit' });
+    private readonly flowButton = h('button', { className: 'secondary', text: 'Query Builder', title: 'Open in the Query Builder: start a query flow that reads this file' });
+    private readonly compareButton = h('button', { className: 'secondary', text: 'Compare…', title: 'Compare with Git: see rows added, removed and changed since an earlier commit' });
     private readonly sqlBox = h('textarea', { className: 'sql', spellcheck: 'false', 'aria-label': 'SQL query', rows: 1 });
     private readonly editor = new SqlEditor(this.sqlBox);
     private readonly historyButton = h('button', { className: 'secondary', text: 'History ▾', title: 'Queries you ran on this file', hidden: true });
     private readonly runButton = h('button', { className: 'primary', text: 'Run', title: 'Run the query (Ctrl+Enter)' });
     private readonly status = h('span', { className: 'status', role: 'status', 'aria-live': 'polite' });
     private readonly progress = new ProgressBar('main');
+    private readonly finder = new ColumnFinder({
+        columns: () => this.allColumns(),
+        show: name => this.showColumn(name),
+        toggle: (name, hidden) => this.setHidden(name, hidden),
+    });
+    /** A hidden column to go to once the query that shows it is done */
+    private columnToShow: string | undefined;
     private readonly chips = h('div', { className: 'chips' });
     private readonly message = h('div', { className: 'message', hidden: true });
     /** How the file had to be read, e.g. lines that were left out */
@@ -96,7 +106,7 @@ class App {
 
     constructor(root: HTMLElement) {
         root.append(
-            h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.compareButton, this.flowButton, this.exportButton),
+            h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.finder.element, this.compareButton, this.flowButton, this.exportButton),
             h('div', { className: 'sqlbar' }, this.editor.element, this.historyButton, h('div', { className: 'run' }, this.runButton, this.status)),
             this.progress.element,
             this.chips,
@@ -438,6 +448,9 @@ class App {
             first: decoded,
             fetch: result.direct ? undefined : offset => this.fetchPage(offset),
         }, sameColumns);
+        this.finder.element.hidden = result.columns.length + this.refine.hidden.length < MANY_COLUMNS;
+        if (this.columnToShow) { this.grid.showColumn(this.columnToShow); }
+        this.columnToShow = undefined;
         this.grid.setFiltered(new Set(this.refine.filters.map(f => f.column)));
         this.grid.setSort(this.refine.sort ? result.columns.findIndex(c => c.name === this.refine.sort!.column) : undefined, !!this.refine.sort?.descending);
         this.meta.textContent = `${formatCount(result.rows)} row${result.rows === 1 ? '' : 's'} · ${formatCount(result.columns.length)} column${result.columns.length === 1 ? '' : 's'}`;
@@ -487,7 +500,7 @@ class App {
 
     private resetCompareButton() {
         this.compareButton.disabled = false;
-        this.compareButton.textContent = 'Compare with Git…';
+        this.compareButton.textContent = 'Compare…';
     }
 
     private async startComparing(label: string, oldSource: string, oldColumns: Column[], newSource: string) {
@@ -584,6 +597,32 @@ class App {
         void this.run();
     }
 
+    /** The result's columns and the hidden ones, in the file's order when it's known */
+    private allColumns(): FoundColumn[] {
+        const shown = this.shown?.result.columns ?? [];
+        const columns: FoundColumn[] = shown.map((c, i) => {
+            const profile = this.profiles[i];
+            return { ...c, hidden: false, nulls: profile?.total ? profile.nulls * 100 / profile.total : undefined };
+        });
+        const position = new Map(this.fileColumns.map((c, i) => [c.name, i]));
+        const hidden = this.refine.hidden.map(name => ({ name, type: this.fileColumns[position.get(name) ?? -1]?.type ?? '', hidden: true }));
+        const all = [...columns, ...hidden];
+        return all.every(c => position.has(c.name)) ? all.sort((a, b) => position.get(a.name)! - position.get(b.name)!) : all;
+    }
+
+    private setHidden(name: string, hidden: boolean) {
+        const others = this.refine.hidden.filter(n => n !== name);
+        if (hidden && (this.shown?.result.columns.length ?? 0) < 2) { return; }
+        this.refine.hidden = hidden ? [...others, name] : others;
+        if (hidden && this.refine.sort?.column === name) { this.refine.sort = undefined; }
+        void this.run();
+    }
+
+    private showColumn(name: string) {
+        this.setView('table');
+        if (this.running) { this.columnToShow = name; } else { this.grid.showColumn(name); }
+    }
+
     private filterMenu(index: number, at: DOMRect) {
         const shown = this.shown?.result;
         const column = shown?.columns[index];
@@ -633,11 +672,7 @@ class App {
             'separator',
             { label: 'Only Rows Where It Is NULL', run: () => this.addFilter({ column, op: 'is null' }) },
             { label: 'Only Rows Where It Is Not NULL', run: () => this.addFilter({ column, op: 'is not null' }) },
-            { label: 'Hide Column', disabled: (this.shown?.result.columns.length ?? 0) - 1 <= 0, run: () => {
-                this.refine.hidden.push(column);
-                if (this.refine.sort?.column === column) { this.refine.sort = undefined; }
-                void this.run();
-            } },
+            { label: 'Hide Column', disabled: (this.shown?.result.columns.length ?? 0) < 2, run: () => this.setHidden(column, true) },
             'separator',
             { label: 'Copy Column Name', run: () => post({ type: 'copy', text: column, what: 'the column name' }) },
         ]);

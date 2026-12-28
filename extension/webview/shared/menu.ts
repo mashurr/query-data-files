@@ -16,6 +16,7 @@ export interface MenuItem {
 let open: HTMLElement | undefined;
 let openedAt = 0;
 let opener: HTMLElement | undefined;
+let panelOwner: HTMLElement | undefined;
 // Focusing the menu can briefly blur the webview's window; that blur shouldn't close it
 const BLUR_GRACE_MS = 250;
 
@@ -25,6 +26,7 @@ export function closeMenu(back = false) {
     open = undefined;
     if (back && (document.activeElement === document.body || !document.activeElement)) { opener?.focus({ preventScroll: true }); }
     opener = undefined;
+    panelOwner = undefined;
 }
 
 export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | { heading: string })[]) {
@@ -64,13 +66,14 @@ function place(x: number, y: number, element: HTMLElement) {
     openedAt = performance.now();
 }
 
-/** Shows any content the way a menu is shown; choosing from its drop-downs doesn't close it */
-export function showPanel(x: number, y: number, content: HTMLElement) {
+/** Shows any content the way a menu is shown; its drop-downs, and clicks on the field it belongs to, don't close it */
+export function showPanel(x: number, y: number, content: HTMLElement, owner?: HTMLElement) {
     closeMenu();
     content.classList.add('panel');
     place(x, y, content);
+    panelOwner = owner;
 }
 
 window.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(true); } });
-window.addEventListener('mousedown', e => { if (open && !open.contains(e.target as Node)) { closeMenu(); } }, true);
+window.addEventListener('mousedown', e => { if (open && !open.contains(e.target as Node) && !panelOwner?.contains(e.target as Node)) { closeMenu(); } }, true);
 window.addEventListener('blur', () => { if (!open?.classList.contains('panel') && performance.now() - openedAt > BLUR_GRACE_MS) { closeMenu(); } });

@@ -180,6 +180,15 @@ export class Grid {
         this.paintHeader();
     }
 
+    /** Scrolls to a column and selects its topmost cell on screen */
+    showColumn(name: string) {
+        const column = this.data?.columns.findIndex(c => c.name === name) ?? -1;
+        if (column < 0) { return; }
+        this.scroller.scrollLeft = this.offsets[column] - NUMBER_WIDTH - (this.scroller.clientWidth - NUMBER_WIDTH - this.widths[column]) / 2;
+        this.moveTo(Math.min(this.data!.rows - 1, Math.ceil(this.topRow())), column);
+        this.scroller.focus({ preventScroll: true });
+    }
+
     /** Marks the columns that have a filter */
     setFiltered(names: ReadonlySet<string>) {
         this.filtered = names;
