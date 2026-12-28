@@ -16,6 +16,7 @@ import { Decoded, decode, formatValue } from '../shared/values';
 import { ChartSettings, ChartView, Pick, isIdLike } from './chart';
 import { DiffView } from './diff';
 import { edgeText, openFilter } from './filterPanel';
+import { CellPanel } from './cellPanel';
 import { copyCells } from './clipboard';
 import { ColumnFinder, FoundColumn } from './columnFinder';
 import { CellRange, CellRef, Grid, PAGE_ROWS } from './grid';
@@ -98,6 +99,8 @@ class App {
     /** What's selected in the table: its size and totals */
     private readonly selectionBar = h('div', { className: 'selection-bar', hidden: true });
     private selectionTimer = 0;
+    private readonly cellPanel = new CellPanel(() => this.gridHost.focus());
+    private readonly tableHost = h('div', { className: 'table-split' }, this.gridHost, this.cellPanel.element);
     private readonly chartHost = h('div', { className: 'content', role: 'tabpanel', hidden: true });
     private readonly diffHost = h('div', { className: 'content', role: 'tabpanel', hidden: true });
     private readonly diff: DiffView;
@@ -113,7 +116,7 @@ class App {
             this.message,
             this.notice,
             this.tabs,
-            this.gridHost,
+            this.tableHost,
             this.selectionBar,
             this.chartHost,
             this.diffHost,
@@ -137,7 +140,11 @@ class App {
             filterMenu: (col, at) => this.filterMenu(col, at),
             barClick: (col, bar) => this.filterToBar(col, bar),
             copyCells: range => this.copyCells(range),
-            selected: range => this.showSelection(range),
+            selected: range => {
+                this.showSelection(range);
+                if (this.cellPanel.isOpen) { this.openCell(this.grid.activeCell); }
+            },
+            openCell: cell => this.openCell(cell),
         });
         this.runButton.addEventListener('click', () => this.running ? this.stop() : this.runTyped());
         this.sqlBox.addEventListener('keydown', e => {
@@ -531,7 +538,7 @@ class App {
             return button;
         };
         this.tabs.replaceChildren(tab('table', 'Table'), tab('chart', 'Chart'), ...(this.diff?.active ? [tab('changes', 'Changes')] : []));
-        this.gridHost.hidden = this.view !== 'table';
+        this.tableHost.hidden = this.view !== 'table';
         this.selectionBar.hidden = this.view !== 'table' || !this.selectionBar.childElementCount;
         this.chartHost.hidden = this.view !== 'chart';
         this.diffHost.hidden = this.view !== 'changes';
@@ -702,9 +709,16 @@ class App {
                 ? { label: 'Hide Rows Where It Is NULL', run: () => this.addFilter({ column, op: 'is not null' }) }
                 : { label: `Hide Rows Where ${column} = ${short}`, disabled: !lit, run: () => this.addFilter({ column, op: '!=', value: lit, label: short }) },
             'separator',
+            { label: 'Open Value', run: () => this.openCell(cell) },
             { label: 'Copy Value', run: () => this.copyCell(cell) },
             { label: 'Copy Row', run: () => void this.copyRow(cell.row) },
         ]);
+    }
+
+    /** Shows a cell's whole value beside the table; the panel then follows the selected cell */
+    private openCell(cell: CellRef | undefined) {
+        const shown = this.shown;
+        if (cell && shown) { this.cellPanel.show({ row: cell.row, column: shown.result.columns[cell.column], type: shown.types[cell.column], value: cell.value }); }
     }
 
     private copyCells(range: CellRange, headers = false) {
