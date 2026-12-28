@@ -61,6 +61,8 @@ export interface GridActions {
     cellMenu(cell: CellRef, x: number, y: number): void;
     copyCell(cell: CellRef): void;
     copyCells?(range: CellRange): void;
+    /** A double click or Enter on a cell */
+    openCell?(cell: CellRef): void;
     /** The selected cells changed; undefined when none are */
     selected?(range: CellRange | undefined): void;
     /** Tables that can be filtered from their headers */
@@ -110,6 +112,10 @@ export class Grid {
         new ResizeObserver(() => this.schedule()).observe(scroller);
         this.body.addEventListener('mousedown', e => this.press(e));
         this.body.addEventListener('contextmenu', e => this.cellContext(e));
+        this.body.addEventListener('dblclick', e => {
+            const cell = this.cellAt(e.target);
+            if (cell) { this.actions.openCell?.(cell); }
+        });
         this.header.addEventListener('contextmenu', e => {
             const col = this.headerColumn(e.target);
             if (col === undefined) { return; }
@@ -132,6 +138,11 @@ export class Grid {
     get range(): CellRange | undefined {
         const a = this.selected, b = this.anchor ?? a;
         return a && b ? { top: Math.min(a.row, b.row), bottom: Math.max(a.row, b.row), left: Math.min(a.column, b.column), right: Math.max(a.column, b.column) } : undefined;
+    }
+
+    /** The selected cell, or the corner of the block that moves; undefined until its row is loaded */
+    get activeCell(): CellRef | undefined {
+        return this.selected && this.cell(this.selected.row, this.selected.column);
     }
 
     /** Values of rows `from` up to `to`, a page at a time; pages not on screen are fetched and not kept */
@@ -435,6 +446,7 @@ export class Grid {
             if (generation !== this.generation) { return; }
             this.pages.set(index, decoded ? { columns: decoded.columns } : 'failed');
             this.schedule();
+            if (this.selected && Math.floor(this.selected.row / PAGE_ROWS) === index) { this.actions.selected?.(this.range); }
         });
         return 'loading';
     }
@@ -544,6 +556,12 @@ export class Grid {
             case 'Home': column = first.column; if (jump) { row = first.row; } break;
             case 'End': column = last.column; if (jump) { row = last.row; } break;
             case 'Escape': this.select(undefined); return;
+            case 'Enter': {
+                const cell = this.activeCell;
+                if (cell) { this.actions.openCell?.(cell); }
+                e.preventDefault();
+                return;
+            }
             case 'ContextMenu': this.keyMenu(); e.preventDefault(); return;
             case 'F10':
                 if (e.shiftKey) { this.keyMenu(); e.preventDefault(); }
