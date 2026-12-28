@@ -12,6 +12,7 @@ declare function acquireVsCodeApi(): VsCodeApi;
 const api = acquireVsCodeApi();
 let nextRid = 1;
 const pending = new Map<number, (reply: EngineReply) => void>();
+const pendingFiles = new Map<number, (files: string[]) => void>();
 let listener: ((m: HostMessage) => void) | undefined;
 
 window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
@@ -22,6 +23,11 @@ window.addEventListener('message', (e: MessageEvent<HostMessage>) => {
             pending.delete(m.rid);
             resolve(m.reply);
         }
+        return;
+    }
+    if (m.type === 'files') {
+        pendingFiles.get(m.rid)?.(m.files);
+        pendingFiles.delete(m.rid);
         return;
     }
     listener?.(m);
@@ -49,6 +55,15 @@ export function engine(lane: Lane, method: string, params: Record<string, unknow
     return new Promise(resolve => {
         pending.set(rid, resolve);
         post({ type: 'engine', rid, lane, method, params });
+    });
+}
+
+/** The workspace's data files, as a query can name them */
+export function workspaceFiles(): Promise<string[]> {
+    const rid = nextRid++;
+    return new Promise(resolve => {
+        pendingFiles.set(rid, resolve);
+        post({ type: 'files', rid });
     });
 }
 

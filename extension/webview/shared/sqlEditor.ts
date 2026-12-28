@@ -24,6 +24,24 @@ export class SqlEditor {
         this.align();
     }
 
+    /** Where the character at `offset` is drawn, relative to the editor */
+    positionOf(offset: number): { left: number; bottom: number } {
+        const range = document.createRange();
+        const walker = document.createTreeWalker(this.layer, NodeFilter.SHOW_TEXT);
+        let rest = offset;
+        for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+            if (rest <= node.length) {
+                range.setStart(node, rest);
+                range.setEnd(node, Math.min(node.length, rest + 1));
+                break;
+            }
+            rest -= node.length;
+        }
+        const at = range.getClientRects()[0] ?? this.layer.getBoundingClientRect();
+        const box = this.element.getBoundingClientRect();
+        return { left: at.left - box.left, bottom: at.bottom - box.top };
+    }
+
     /** Keeps both layers wrapping and scrolled alike, also when the textarea shows a scrollbar */
     private align() {
         const { input, layer } = this;

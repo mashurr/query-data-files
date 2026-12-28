@@ -5,6 +5,7 @@ import { Column } from '../../src/shared/protocol';
 import { Aggregate, ExportFormat, JoinKind, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
 import { h } from '../shared/dom';
 import { SqlEditor } from '../shared/sqlEditor';
+import { SuggestBox } from '../shared/suggestBox';
 import { ident } from '../shared/sqltext';
 import { kindOf } from '../data/profile';
 
@@ -115,6 +116,12 @@ function rows<T>(items: T[], render: (item: T, index: number) => HTMLElement[], 
 
 const isNumber = (c: Column) => kindOf(c.type) === 'number';
 
+/** The step's error, above the button that deletes it */
+export function showProblem(host: HTMLElement, error: string | undefined) {
+    host.querySelector('pre.problem')?.remove();
+    if (error) { host.querySelector('.step-actions')?.before(h('pre', { className: 'problem', text: error })); }
+}
+
 export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
     const { step } = ctx;
     const info = STEPS[step.type];
@@ -212,7 +219,9 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             const area = h('textarea', { rows: 3, spellcheck: 'false', placeholder: 'amount * 1.2', 'aria-label': 'Expression' });
             area.value = step.expression;
             area.addEventListener('input', () => ctx.change(s => { if (s.type === 'formula') { s.expression = area.value; } }, typing));
-            parts.push(field('SQL expression', new SqlEditor(area).element, 'Any DuckDB expression, e.g. round(amount * 1.2, 2), upper(name) or order_date + INTERVAL 30 DAY. A name that already exists is replaced.'));
+            const expression = new SqlEditor(area);
+            new SuggestBox(expression, { tables: () => [], columns: () => input ?? [] });
+            parts.push(field('SQL expression', expression.element, 'Any DuckDB expression, e.g. round(amount * 1.2, 2), upper(name) or order_date + INTERVAL 30 DAY. A name that already exists is replaced.'));
             if (input?.length) {
                 const chips = h('div', { className: 'column-chips' }, ...input.slice(0, 60).map(c => {
                     const chip = h('button', { className: 'chip-button', text: c.name, title: `Insert ${c.name}` });
@@ -291,7 +300,9 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             const area = h('textarea', { rows: 8, spellcheck: 'false', 'aria-label': 'SQL' });
             area.value = step.text;
             area.addEventListener('input', () => ctx.change(s => { if (s.type === 'sql') { s.text = area.value; } }, typing));
-            parts.push(field('Query', new SqlEditor(area).element, 'Refer to the input step as input. The rest of the flow still becomes plain SQL around this.'));
+            const query = new SqlEditor(area);
+            new SuggestBox(query, { tables: () => ['input'], columns: () => input ?? [] });
+            parts.push(field('Query', query.element, 'Refer to the input step as input. The rest of the flow still becomes plain SQL around this.'));
             break;
         }
         case 'table':
@@ -314,16 +325,16 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             break;
         }
     }
-    if (ctx.error) { parts.push(h('pre', { className: 'problem', text: ctx.error })); }
     const remove = h('button', { className: 'link danger', text: 'Delete step' });
     remove.addEventListener('click', () => ctx.remove());
-    parts.push(h('div', { className: 'actions' }, remove));
+    parts.push(h('div', { className: 'actions step-actions' }, remove));
 
     // Keep focus and cursor in the field being edited when the panel is redrawn
     const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
     const activeIndex = active && host.contains(active) ? [...host.querySelectorAll('input, textarea, select')].indexOf(active) : -1;
     const cursor = active && 'selectionStart' in active && active.type !== 'number' && active.type !== 'checkbox' ? [active.selectionStart, active.selectionEnd] : null;
     host.replaceChildren(...parts.filter((p): p is HTMLElement => !!p));
+    showProblem(host, ctx.error);
     if (activeIndex >= 0) {
         const again = host.querySelectorAll('input, textarea, select')[activeIndex] as HTMLInputElement | undefined;
         again?.focus();

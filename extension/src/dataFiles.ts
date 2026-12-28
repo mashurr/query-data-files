@@ -46,9 +46,7 @@ export class DataFilesProvider implements vscode.TreeDataProvider<Node>, vscode.
     }
 
     private async files(): Promise<Node[]> {
-        // JSON is left out: most .json files in a workspace are settings, not data
-        const pattern = `**/*.{${DATA_EXTENSIONS.filter(e => e !== 'json').join(',')}}`;
-        const found = await vscode.workspace.findFiles(pattern, '**/{node_modules,.git}/**', MAX_FILES + 1);
+        const found = await findDataFiles(DATA_EXTENSIONS);
         this.truncated = found.length > MAX_FILES;
         const files = found.slice(0, MAX_FILES).sort((a, b) => a.fsPath.localeCompare(b.fsPath));
         const nodes: Node[] = files.map(uri => ({ kind: 'file', uri }));
@@ -138,6 +136,27 @@ function firstLine(text: string): string {
     return text.split('\n')[0];
 }
 
+function findDataFiles(extensions: string[]): Thenable<vscode.Uri[]> {
+    // JSON is left out: most .json files in a workspace are settings, not data
+    const pattern = `**/*.{${extensions.filter(e => e !== 'json').join(',')}}`;
+    return vscode.workspace.findFiles(pattern, '**/{node_modules,.git}/**', MAX_FILES + 1);
+}
+
+/** How a query names a file: the engine runs from the first workspace folder, so paths are relative to it */
+function queryPath(uri: vscode.Uri): string {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    const first = vscode.workspace.workspaceFolders?.[0];
+    return folder && first && folder.uri.toString() === first.uri.toString()
+        ? path.relative(first.uri.fsPath, uri.fsPath).split(path.sep).join('/')
+        : uri.fsPath;
+}
+
+/** Paths that can follow FROM in quotes; databases hold tables, so they aren't among them */
+export async function queryableFiles(): Promise<string[]> {
+    const found = await findDataFiles(DATA_EXTENSIONS.filter(e => !['sqlite', 'sqlite3', 'duckdb', 'db'].includes(e)));
+    return found.map(queryPath).sort((a, b) => a.localeCompare(b));
+}
+
 function iconFor(type: string): string {
     const t = type.toUpperCase();
     if (/INT|FLOAT|DOUBLE|DECIMAL|REAL|NUMERIC/.test(t) && !t.includes('[')) { return 'symbol-number'; }
@@ -149,12 +168,7 @@ function iconFor(type: string): string {
 
 /** A query to start from for a data file (or one of its tables), with paths relative to the workspace */
 export function starterQuery(uri: vscode.Uri, table?: string, sheet?: boolean): string {
-    const folder = vscode.workspace.getWorkspaceFolder(uri);
-    const first = vscode.workspace.workspaceFolders?.[0];
-    // The engine runs from the first workspace folder, so paths are relative to it
-    const file = folder && first && folder.uri.toString() === first.uri.toString()
-        ? path.relative(first.uri.fsPath, uri.fsPath).split(path.sep).join('/')
-        : uri.fsPath;
+    const file = queryPath(uri);
     const q = (s: string) => `'${s.replace(/'/g, '\'\'')}'`;
     const format = formatOf(uri.fsPath);
     let source: string;

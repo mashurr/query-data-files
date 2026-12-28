@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { queryableFiles } from './dataFiles';
 import { Engine, EngineClient } from './engine';
 import { formatOf } from './formats';
 import { Column, EngineReply, HostMessage, Lane, OpenedFile, ViewInit, ViewMessage } from './shared/protocol';
@@ -119,6 +120,9 @@ export class DataView implements EngineClient, vscode.Disposable {
                 break;
             case 'compare':
                 await this.compare();
+                break;
+            case 'files':
+                this.post({ type: 'files', rid: m.rid, files: await queryableFiles() });
                 break;
             case 'newFlow':
                 if (this.source.kind === 'file') { await vscode.commands.executeCommand('queryDataFiles.newFlow', this.source.uri); }

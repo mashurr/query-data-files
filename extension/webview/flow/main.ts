@@ -16,7 +16,7 @@ import { ChartSettings, ChartView } from '../data/chart';
 import { Grid, PAGE_ROWS } from '../data/grid';
 import { Profile, computeProfiles, resultTable } from '../data/profile';
 import { Canvas, CanvasNode, Edge, NODE_H, NODE_W } from './canvas';
-import { renderInspector } from './inspector';
+import { renderInspector, showProblem } from './inspector';
 
 const TYPING_MS = 400;
 const PREVIEW_MS = 250;
@@ -251,7 +251,7 @@ class FlowApp {
     /** Works out each step's SQL and columns, in order, then redraws */
     private refresh(typing = false) {
         const token = ++this.describeToken;
-        this.draw();
+        this.draw(typing);
         void (async () => {
             const order = this.order();
             // Sources are independent: read their columns all at once
@@ -378,7 +378,14 @@ class FlowApp {
         this.canvas.render(nodes, edges, this.selected);
         const errors = [...this.states.values()].filter(s => s.error && s.error !== 'Waiting for the step before it').length;
         this.note.textContent = `${this.flow.steps.length} step${this.flow.steps.length === 1 ? '' : 's'}${errors ? ` · ${errors} with problems` : ''}`;
+        // Someone typing in a setting keeps the field, its cursor and its suggestions
         if (!keepInspector || !this.inspectorHost.contains(document.activeElement)) { this.drawInspector(); }
+        else { showProblem(this.inspectorHost, this.inspectorProblem()); }
+    }
+
+    private inspectorProblem(): string | undefined {
+        const error = this.states.get(this.selected ?? '')?.error;
+        return error !== 'Waiting for the step before it' ? error : undefined;
     }
 
     private drawInspector() {
@@ -397,7 +404,7 @@ class FlowApp {
             step,
             inputs: step.inputs.map(i => this.states.get(i)?.columns),
             inputNames: step.inputs,
-            error: state?.error && state.error !== 'Waiting for the step before it' ? state.error : undefined,
+            error: this.inspectorProblem(),
             trusted: this.trusted,
             sourceChoices: step.type === 'source' ? this.sourceChoices.get(step.file) : undefined,
             change: (update, options) => this.commit(() => update(step), options),
