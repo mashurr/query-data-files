@@ -5,7 +5,7 @@ import { Column } from '../../src/shared/protocol';
 import { formatCount, h } from '../shared/dom';
 import { engine } from '../shared/rpc';
 import { ident } from '../shared/sqltext';
-import { decode, formatValue } from '../shared/values';
+import { decode } from '../shared/values';
 import { Grid, PAGE_ROWS } from './grid';
 import { resultTable } from './profile';
 
@@ -172,7 +172,7 @@ ORDER BY coalesce(b.${k}, a.${k})`;
                     const name = columns[index]?.name;
                     if (!name || !names.includes(name)) { continue; }
                     const field = fields.find(f => f.name === name);
-                    const old = before && field ? formatValue(before[name], field.type) : '';
+                    const old = before && field ? this.grid.display(before[name], index) : '';
                     cell.classList.add('diff-cell');
                     cell.prepend(h('span', { className: 'old', text: old }), ' ');
                     cell.title = `Was ${old}, now ${cell.textContent?.slice(old.length + 1) ?? ''}`;

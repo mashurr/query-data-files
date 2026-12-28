@@ -5,6 +5,7 @@ import { DataType, Type } from '@uwdata/flechette';
 import { Column } from '../../src/shared/protocol';
 import { h, svg } from '../shared/dom';
 import { closeMenu } from '../shared/menu';
+import { NumberFormat, formatNumber, numberFormat } from '../shared/numbers';
 import { Decoded, formatValue, isNumericType } from '../shared/values';
 import { Profile, renderProfile } from './profile';
 
@@ -74,6 +75,7 @@ let grids = 0;
 
 export class Grid {
     private data: GridData | undefined;
+    private formats: (NumberFormat | undefined)[] = [];
     private widths: number[] = [];
     private offsets: number[] = [];
     private readonly pages = new Map<number, Page>();
@@ -151,12 +153,13 @@ export class Grid {
             && this.data.columns.length === data.columns.length
             && this.data.columns.every((c, i) => c.name === data.columns[i].name);
         this.data = data;
+        this.formats = data.columns.map((c, i) => numberFormat(c.name, data.types[i], (data.first.columns[i] ?? []) as unknown[]));
         this.generation++;
         this.pages.clear();
         this.pages.set(0, { columns: data.first.columns });
         if (!sameColumns) {
             this.widths = data.columns.map((c, i) => i < (data.hidden ?? 0) ? 0
-                : Math.min(MAX_AUTO_WIDTH, this.autoWidth(c, data.types[i], data.first.columns[i] ?? []) * (data.wide ? 1.8 : 1)));
+                : Math.min(MAX_AUTO_WIDTH, this.autoWidth(c, i, data.first.columns[i] ?? []) * (data.wide ? 1.8 : 1)));
             this.profiles = [];
             this.select(undefined);
             this.scroller.scrollTop = 0;
@@ -216,11 +219,17 @@ export class Grid {
         return this.measuredChar;
     }
 
-    private autoWidth(column: Column, type: DataType, sample: unknown[]): number {
+    /** A value as its cell shows it */
+    display(value: unknown, column: number): string {
+        const type = this.data!.types[column], format = this.formats[column];
+        return format && value !== null && value !== undefined ? formatNumber(value, type, format) : formatValue(value, type);
+    }
+
+    private autoWidth(column: Column, index: number, sample: unknown[]): number {
         const char = this.charWidth();
         let text = column.name.length * 1.1 + 2;
         for (let i = 0; i < Math.min(sample.length, 50); i++) {
-            text = Math.max(text, formatValue(sample[i], type).length);
+            text = Math.max(text, this.display(sample[i], index).length);
         }
         const floor = this.showProfiles ? MIN_PROFILE_WIDTH : MIN_WIDTH + 30;
         return Math.round(Math.min(MAX_AUTO_WIDTH, Math.max(floor, text * char + 16)));
@@ -371,7 +380,7 @@ export class Grid {
                 });
                 if (typeof page === 'object') {
                     const value = page.columns[c]?.[r % PAGE_ROWS];
-                    this.fillCell(cell, value, data.types[c]);
+                    this.fillCell(cell, value, c);
                 } else {
                     cell.classList.add('pending');
                     if (page === 'failed') { cell.textContent = '—'; }
@@ -397,17 +406,20 @@ export class Grid {
         if (this.body.querySelector('.cell.selected')) { this.scroller.setAttribute('aria-activedescendant', this.activeId); } else { this.scroller.removeAttribute('aria-activedescendant'); }
     }
 
-    private fillCell(cell: HTMLElement, value: unknown, type: DataType) {
+    private fillCell(cell: HTMLElement, value: unknown, column: number) {
+        const type = this.data!.types[column];
         if (value === null || value === undefined) {
             cell.classList.add('null');
             cell.textContent = 'NULL';
             return;
         }
-        const text = formatValue(value, type);
+        const text = this.display(value, column);
         cell.textContent = text.length > 2000 ? text.slice(0, 2000) + '…' : text;
         if (isNumericType(type)) { cell.classList.add('numeric'); }
         if (type.typeId === Type.Bool) { cell.classList.add('bool'); }
-        if (text.length * this.charWidth() > (parseFloat(cell.style.width) || 0) - 12) { cell.title = text.slice(0, 4000); }
+        const exact = this.formats[column] ? formatValue(value, type) : text;
+        // The whole value on hover when it is cut off or rounded
+        if (text.length * this.charWidth() > (parseFloat(cell.style.width) || 0) - 12 || (type.typeId === Type.Float && Number(text.replace(/,/g, '')) !== Number(exact))) { cell.title = exact.slice(0, 4000); }
     }
 
     /** The page a row is on, starting a fetch when it isn't loaded yet */
@@ -619,7 +631,7 @@ export class Grid {
         for (const page of this.pages.values()) {
             if (typeof page === 'object') { loaded.push(...(page.columns[column] ?? []).slice(0, 500)); }
         }
-        this.widths[column] = this.autoWidth(data.columns[column], data.types[column], loaded);
+        this.widths[column] = this.autoWidth(data.columns[column], column, loaded);
         this.layout();
     }
 }
