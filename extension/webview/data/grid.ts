@@ -20,6 +20,7 @@ const OVERSCAN_ROWS = 12;
 const OVERSCAN_PX = 300;
 const MAX_PAINTED_ROWS = 400;
 const PAINT_FALLBACK_MS = 100;
+const DRAG_SCROLL_MS = 60;
 // Browsers can't scroll an element taller than about 33 million pixels (1.5 million rows).
 // Past this height the scrollbar position maps proportionally onto the rows instead.
 const MAX_BODY_PX = 8_000_000;
@@ -45,11 +46,22 @@ export interface CellRef {
     value: unknown;
 }
 
+/** A block of cells, edges included */
+export interface CellRange {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+}
+
 export interface GridActions {
     headerClick(column: number): void;
     headerMenu(column: number, x: number, y: number): void;
     cellMenu(cell: CellRef, x: number, y: number): void;
     copyCell(cell: CellRef): void;
+    copyCells?(range: CellRange): void;
+    /** The selected cells changed; undefined when none are */
+    selected?(range: CellRange | undefined): void;
     /** Tables that can be filtered from their headers */
     filterMenu?(column: number, at: DOMRect): void;
     /** A bar of the small chart under a header */
@@ -69,6 +81,10 @@ export class Grid {
     private sort: { column: number; descending: boolean } | undefined;
     private filtered: ReadonlySet<string> = new Set();
     private selected: { row: number; column: number } | undefined;
+    /** The other corner when more than one cell is selected */
+    private anchor: { row: number; column: number } | undefined;
+    private dragging: 'cells' | 'rows' | undefined;
+    private dragPoint = { x: 0, y: 0 };
     private frame = 0;
     private fallback = 0;
     private generation = 0;
@@ -90,7 +106,7 @@ export class Grid {
         scroller.append(this.sizer);
         scroller.addEventListener('scroll', () => { closeMenu(); this.schedule(); });
         new ResizeObserver(() => this.schedule()).observe(scroller);
-        this.body.addEventListener('mousedown', e => this.clickCell(e));
+        this.body.addEventListener('mousedown', e => this.press(e));
         this.body.addEventListener('contextmenu', e => this.cellContext(e));
         this.header.addEventListener('contextmenu', e => {
             const col = this.headerColumn(e.target);
@@ -110,6 +126,26 @@ export class Grid {
 
     get rowCount(): number { return this.data?.rows ?? 0; }
 
+    /** The selected block, a single cell included */
+    get range(): CellRange | undefined {
+        const a = this.selected, b = this.anchor ?? a;
+        return a && b ? { top: Math.min(a.row, b.row), bottom: Math.max(a.row, b.row), left: Math.min(a.column, b.column), right: Math.max(a.column, b.column) } : undefined;
+    }
+
+    /** Values of rows `from` up to `to`, a page at a time; pages not on screen are fetched and not kept */
+    async *read(from: number, to: number): AsyncGenerator<{ columns: unknown[][]; from: number; to: number }> {
+        const generation = this.generation, fetch = this.data?.fetch;
+        for (let index = Math.floor(from / PAGE_ROWS); index * PAGE_ROWS < to; index++) {
+            const start = index * PAGE_ROWS;
+            const page = this.pages.get(index);
+            // Every row of a result without `fetch` is in the first page
+            const columns = !fetch ? this.data?.first.columns : typeof page === 'object' ? page.columns : (await fetch(start))?.columns;
+            if (!columns || generation !== this.generation) { return; }
+            const shift = fetch ? start : 0;
+            yield { columns, from: Math.max(from, start) - shift, to: Math.min(to, start + PAGE_ROWS) - shift };
+        }
+    }
+
     setData(data: GridData, keepLayout = false) {
         const sameColumns = keepLayout && this.data
             && this.data.columns.length === data.columns.length
@@ -122,10 +158,12 @@ export class Grid {
             this.widths = data.columns.map((c, i) => i < (data.hidden ?? 0) ? 0
                 : Math.min(MAX_AUTO_WIDTH, this.autoWidth(c, data.types[i], data.first.columns[i] ?? []) * (data.wide ? 1.8 : 1)));
             this.profiles = [];
-            this.selected = undefined;
+            this.select(undefined);
             this.scroller.scrollTop = 0;
             this.scroller.scrollLeft = 0;
         }
+        // Another result: the same place may hold other values, or none
+        if (this.selected) { this.select(this.selected.row < data.rows ? this.selected : undefined); }
         this.layout();
     }
 
@@ -133,6 +171,7 @@ export class Grid {
         this.data = undefined;
         this.generation++;
         this.pages.clear();
+        this.select(undefined);
         this.layout();
     }
 
@@ -309,6 +348,7 @@ export class Grid {
         // Capped in case the grid's box isn't sized yet and reports its full content height
         const last = Math.min(data.rows, Math.ceil(topRow + this.scroller.clientHeight / ROW_HEIGHT) + OVERSCAN_ROWS, first + MAX_PAINTED_ROWS);
         const columns = this.visibleColumns();
+        const range = this.anchor ? this.range : undefined;
         const rows: HTMLElement[] = [];
         for (let r = first; r < last; r++) {
             const page = this.page(r);
@@ -326,6 +366,10 @@ export class Grid {
                 } else {
                     cell.classList.add('pending');
                     if (page === 'failed') { cell.textContent = '—'; }
+                }
+                if (range && r >= range.top && r <= range.bottom && c >= range.left && c <= range.right) {
+                    cell.classList.add('in-range', ...[r === range.top && 'top', r === range.bottom && 'bottom', c === range.left && 'left', c === range.right && 'right'].filter((e): e is string => !!e));
+                    cell.setAttribute('aria-selected', 'true');
                 }
                 if (this.selected?.row === r && this.selected.column === c) {
                     cell.classList.add('selected');
@@ -389,20 +433,65 @@ export class Grid {
         return cell ? Number(cell.dataset.col) : undefined;
     }
 
-    private clickCell(e: MouseEvent) {
-        const cell = this.cellAt(e.target);
-        if (!cell) { return; }
+    /** Starts selecting: a cell, or a whole row from its number; Shift extends what's selected */
+    private press(e: MouseEvent) {
+        if (e.button !== 0 || !this.data) { return; }
+        const row = this.rowAt(e.target), cell = this.cellAt(e.target);
+        const first = this.data.hidden ?? 0, last = this.data.columns.length - 1;
+        if (row === undefined || !(cell || (e.target as HTMLElement).classList.contains('number'))) { return; }
+        e.preventDefault();
         this.scroller.focus({ preventScroll: true });
-        this.selected = { row: cell.row, column: cell.column };
-        this.schedule();
+        this.dragging = cell ? 'cells' : 'rows';
+        const anchor = e.shiftKey ? this.anchor ?? this.selected : undefined;
+        if (cell) { this.select({ row, column: cell.column }, anchor); }
+        else { this.select({ row, column: last }, { row: anchor?.row ?? row, column: first }); }
+
+        const from = this.anchor ?? this.selected!;
+        const follow = () => {
+            // Past an edge, the table scrolls towards the pointer
+            const box = this.scroller.getBoundingClientRect(), { x, y } = this.dragPoint;
+            const top = box.top + this.headerHeight(), left = box.left + NUMBER_WIDTH;
+            const pull = (at: number, low: number, high: number) => at < low ? at - low : at > high ? at - high : 0;
+            this.scroller.scrollTop += 2 * pull(y, top, box.top + this.scroller.clientHeight);
+            if (this.dragging === 'cells') { this.scroller.scrollLeft += 2 * pull(x, left, box.left + this.scroller.clientWidth); }
+            const inside = (at: number, low: number, high: number) => Math.max(low + 1, Math.min(high - 2, at));
+            const under = document.elementFromPoint(inside(x, this.dragging === 'rows' ? box.left : left, box.left + this.scroller.clientWidth), inside(y, top, box.top + this.scroller.clientHeight));
+            const toRow = this.rowAt(under), toCell = this.cellAt(under);
+            if (toRow === undefined) { return; }
+            if (this.dragging === 'rows') { this.select({ row: toRow, column: last }, { row: from.row, column: first }); }
+            else if (toCell && (toRow !== this.selected?.row || toCell.column !== this.selected.column)) { this.select({ row: toRow, column: toCell.column }, from); }
+        };
+        const move = (ev: MouseEvent) => {
+            // The button may have been released outside the window
+            if (!(ev.buttons & 1)) { up(); return; }
+            this.dragPoint = { x: ev.clientX, y: ev.clientY };
+            follow();
+        };
+        this.dragPoint = { x: e.clientX, y: e.clientY };
+        const timer = window.setInterval(() => { if (this.dragPoint.x !== e.clientX || this.dragPoint.y !== e.clientY) { follow(); } }, DRAG_SCROLL_MS);
+        const up = () => {
+            this.dragging = undefined;
+            clearInterval(timer);
+            window.removeEventListener('mousemove', move);
+            window.removeEventListener('mouseup', up);
+        };
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', up);
+    }
+
+    private rowAt(target: EventTarget | null): number | undefined {
+        const row = (target as HTMLElement | null)?.closest?.('.row') as HTMLElement | null;
+        return row && this.body.contains(row) ? Number(row.dataset.row) : undefined;
     }
 
     private cellContext(e: MouseEvent) {
         const cell = this.cellAt(e.target);
         if (!cell) { return; }
         e.preventDefault();
-        this.selected = { row: cell.row, column: cell.column };
-        this.schedule();
+        const r = this.anchor && this.range;
+        // A click inside the selected block is about the block
+        if (!r || cell.row < r.top || cell.row > r.bottom || cell.column < r.left || cell.column > r.right) { this.select({ row: cell.row, column: cell.column }); }
+        this.scroller.focus({ preventScroll: true });
         this.actions.cellMenu(cell, e.clientX, e.clientY);
     }
 
@@ -433,27 +522,39 @@ export class Grid {
             case 'PageUp': row -= page; break;
             case 'Home': column = first.column; if (jump) { row = first.row; } break;
             case 'End': column = last.column; if (jump) { row = last.row; } break;
-            case 'Escape': this.selected = undefined; this.schedule(); return;
+            case 'Escape': this.select(undefined); return;
             case 'ContextMenu': this.keyMenu(); e.preventDefault(); return;
             case 'F10':
                 if (e.shiftKey) { this.keyMenu(); e.preventDefault(); }
                 return;
+            case 'a':
+                if (jump) {
+                    this.select(last, first);
+                    e.preventDefault();
+                }
+                return;
             case 'c':
                 if (jump) {
                     const cell = this.cell(row, column);
-                    if (cell) { this.actions.copyCell(cell); }
+                    if (this.anchor && this.actions.copyCells) { this.actions.copyCells(this.range!); } else if (cell) { this.actions.copyCell(cell); }
                     e.preventDefault();
                 }
                 return;
             default: return;
         }
         e.preventDefault();
-        this.moveTo(Math.max(first.row, Math.min(last.row, row)), Math.max(first.column, Math.min(last.column, column)));
+        this.moveTo(Math.max(first.row, Math.min(last.row, row)), Math.max(first.column, Math.min(last.column, column)), e.shiftKey);
     }
 
-    private moveTo(row: number, column: number) {
-        this.selected = { row, column };
+    private moveTo(row: number, column: number, extend = false) {
+        this.select({ row, column }, extend ? this.anchor ?? this.selected : undefined);
         this.reveal(row, column);
+    }
+
+    private select(cell: { row: number; column: number } | undefined, anchor?: { row: number; column: number }) {
+        this.selected = cell;
+        this.anchor = anchor && cell && (anchor.row !== cell.row || anchor.column !== cell.column) ? anchor : undefined;
+        this.actions.selected?.(this.range);
         this.schedule();
     }
 

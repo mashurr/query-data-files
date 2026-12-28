@@ -340,6 +340,36 @@ select {
     color: var(--vscode-list-activeSelectionForeground, inherit);
 }
 
+.grid-body { user-select: none; }
+/* Specific enough to win over the row under the pointer */
+.grid-body .row .cell.in-range { background: var(--vscode-editor-inactiveSelectionBackground, var(--vscode-list-inactiveSelectionBackground)); }
+.grid:focus .row .cell.in-range { background: var(--vscode-editor-selectionBackground); }
+.cell.in-range { --edge: var(--vscode-focusBorder); }
+.cell.null.in-range { color: var(--vscode-descriptionForeground); }
+/* High contrast themes fill the selection with a colour that needs its own text colour */
+.vscode-high-contrast .grid-body .row .cell.in-range, .vscode-high-contrast-light .grid-body .row .cell.in-range {
+    color: var(--vscode-editor-selectionForeground, inherit);
+    background: var(--vscode-editor-selectionBackground);
+}
+.cell.in-range.top { border-top: 1px solid var(--edge); line-height: 21px; }
+.cell.in-range.bottom { border-bottom-color: var(--edge); }
+.cell.in-range.left { border-left: 1px solid var(--edge); padding-left: 5px; }
+.cell.in-range.right { border-right-color: var(--edge); }
+.cell.number { cursor: default; }
+.selection-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    border-top: 1px solid var(--vscode-panel-border, transparent);
+    font-variant-numeric: tabular-nums;
+}
+.selection-bar .totals { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.selection-bar strong { color: var(--vscode-foreground); font-weight: 600; }
+
 /* Menus */
 .menu, .panel {
     position: fixed;

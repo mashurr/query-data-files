@@ -13,16 +13,19 @@ import { SqlEditor } from '../shared/sqlEditor';
 import { SuggestBox } from '../shared/suggestBox';
 import { ident, literal, trimStatement, valueLiteral } from '../shared/sqltext';
 import { Decoded, decode, formatValue } from '../shared/values';
-import { ChartSettings, ChartView, Pick } from './chart';
+import { ChartSettings, ChartView, Pick, isIdLike } from './chart';
 import { DiffView } from './diff';
 import { edgeText, openFilter } from './filterPanel';
-import { CellRef, Grid, PAGE_ROWS } from './grid';
+import { copyCells } from './clipboard';
+import { CellRange, CellRef, Grid, PAGE_ROWS } from './grid';
 import { Profile, computeProfiles, kindOf, resultTable } from './profile';
 import { Filter, Refinements, compose, describe, isHeaderFilter, noRefinements } from './refine';
 
 const DEFAULT_SQL = 'SELECT * FROM this';
 const COPY_ROWS = 1000;
 const MAX_SQL_ROWS = 12;
+const SELECTION_MS = 120;
+const MAX_TOTALS = 3;
 
 type View = 'table' | 'chart' | 'changes';
 
@@ -82,6 +85,9 @@ class App {
     private readonly notice = h('div', { className: 'notice', role: 'status', hidden: true });
     private readonly tabs = h('div', { className: 'tabs', role: 'tablist', 'aria-label': 'View' });
     private readonly gridHost = h('div', { className: 'content', role: 'tabpanel' });
+    /** What's selected in the table: its size and totals */
+    private readonly selectionBar = h('div', { className: 'selection-bar', hidden: true });
+    private selectionTimer = 0;
     private readonly chartHost = h('div', { className: 'content', role: 'tabpanel', hidden: true });
     private readonly diffHost = h('div', { className: 'content', role: 'tabpanel', hidden: true });
     private readonly diff: DiffView;
@@ -98,6 +104,7 @@ class App {
             this.notice,
             this.tabs,
             this.gridHost,
+            this.selectionBar,
             this.chartHost,
             this.diffHost,
         );
@@ -119,6 +126,8 @@ class App {
             copyCell: cell => this.copyCell(cell),
             filterMenu: (col, at) => this.filterMenu(col, at),
             barClick: (col, bar) => this.filterToBar(col, bar),
+            copyCells: range => this.copyCells(range),
+            selected: range => this.showSelection(range),
         });
         this.runButton.addEventListener('click', () => this.running ? this.stop() : this.runTyped());
         this.sqlBox.addEventListener('keydown', e => {
@@ -510,6 +519,7 @@ class App {
         };
         this.tabs.replaceChildren(tab('table', 'Table'), tab('chart', 'Chart'), ...(this.diff?.active ? [tab('changes', 'Changes')] : []));
         this.gridHost.hidden = this.view !== 'table';
+        this.selectionBar.hidden = this.view !== 'table' || !this.selectionBar.childElementCount;
         this.chartHost.hidden = this.view !== 'chart';
         this.diffHost.hidden = this.view !== 'changes';
     }
@@ -642,7 +652,14 @@ class App {
         const label = cell.value === null || cell.value === undefined ? 'NULL' : formatValue(cell.value, type);
         const short = label.length > 40 ? label.slice(0, 39) + '…' : label;
         const isNull = cell.value === null || cell.value === undefined;
+        const range = this.grid.range;
+        const block = range && (range.top !== range.bottom || range.left !== range.right) ? range : undefined;
         showMenu(x, y, [
+            ...(block ? [
+                { label: `Copy ${formatCount((block.bottom - block.top + 1) * (block.right - block.left + 1))} Cells`, run: () => this.copyCells(block) },
+                { label: 'Copy with Headers', run: () => this.copyCells(block, true) },
+                'separator' as const,
+            ] : []),
             isNull
                 ? { label: 'Only Rows Where It Is NULL', run: () => this.addFilter({ column, op: 'is null' }) }
                 : { label: `Only Rows Where ${column} = ${short}`, disabled: !lit, run: () => this.addFilter({ column, op: '=', value: lit, label: short }) },
@@ -653,6 +670,46 @@ class App {
             { label: 'Copy Value', run: () => this.copyCell(cell) },
             { label: 'Copy Row', run: () => void this.copyRow(cell.row) },
         ]);
+    }
+
+    private copyCells(range: CellRange, headers = false) {
+        const shown = this.shown;
+        if (shown) { void copyCells(this.grid, range, shown.result.columns, shown.types, headers); }
+    }
+
+    private showSelection(range: CellRange | undefined) {
+        clearTimeout(this.selectionTimer);
+        const rows = range ? range.bottom - range.top + 1 : 0, columns = range ? range.right - range.left + 1 : 0;
+        if (!range || rows * columns < 2) {
+            this.selectionBar.replaceChildren();
+            this.selectionBar.hidden = true;
+            return;
+        }
+        const button = (text: string, headers: boolean) => {
+            const b = h('button', { className: 'link', text });
+            b.addEventListener('click', () => this.copyCells(range, headers));
+            return b;
+        };
+        const totals = h('span', { className: 'totals' });
+        this.selectionBar.replaceChildren(
+            h('span', { text: `${formatCount(rows)} row${rows === 1 ? '' : 's'} × ${formatCount(columns)} column${columns === 1 ? '' : 's'}` }),
+            totals, h('span', { className: 'spacer' }), button('Copy', false), button('Copy with Headers', true));
+        this.selectionBar.hidden = this.view !== 'table';
+        this.selectionTimer = window.setTimeout(() => void this.addTotals(range, totals), SELECTION_MS);
+    }
+
+    /** Sums for up to a few of the selected columns, worked out by DuckDB however many rows there are */
+    private async addTotals(range: CellRange, host: HTMLElement) {
+        const result = this.shown?.result;
+        if (!result?.name || result.direct) { return; }
+        const measures = result.columns.slice(range.left, range.right + 1).filter(c => kindOf(c.type) === 'number' && !isIdLike(c.name)).slice(0, MAX_TOTALS);
+        if (!measures.length) { return; }
+        const sums = measures.map(c => `sum(${ident(c.name)})::DOUBLE, avg(${ident(c.name)})::DOUBLE`).join(', ');
+        const reply = await engine('filter', 'rows', { sql: `SELECT ${sums} FROM (SELECT * FROM ${resultTable(result.name)} LIMIT ${range.bottom - range.top + 1} OFFSET ${range.top})`, limit: 1 });
+        if (!reply.ok || !host.isConnected) { return; }
+        const d = decode(reply.body);
+        const number = (v: unknown) => v === null ? '–' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        host.replaceChildren(...measures.map((c, i) => h('span', {}, `${c.name}: sum `, h('strong', { text: number(d.columns[2 * i][0]) }), ', average ', h('strong', { text: number(d.columns[2 * i + 1][0]) }))));
     }
 
     private copyCell(cell: CellRef) {
