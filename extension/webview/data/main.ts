@@ -6,6 +6,7 @@ import { formatCount, formatMs, h } from '../shared/dom';
 import { showMenu } from '../shared/menu';
 import { ProgressBar } from '../shared/progress';
 import { cancel, engine, loadState, onHostMessage, post, saveState } from '../shared/rpc';
+import { SqlEditor } from '../shared/sqlEditor';
 import { trimStatement, valueLiteral } from '../shared/sqltext';
 import { Decoded, decode, formatValue } from '../shared/values';
 import { ChartSettings, ChartView, Pick } from './chart';
@@ -16,6 +17,7 @@ import { Filter, Refinements, compose, describe, noRefinements } from './refine'
 
 const DEFAULT_SQL = 'SELECT * FROM this';
 const COPY_ROWS = 1000;
+const MAX_SQL_ROWS = 12;
 
 type View = 'table' | 'chart' | 'changes';
 
@@ -59,6 +61,7 @@ class App {
     private readonly flowButton = h('button', { className: 'secondary', text: 'Open in Query Builder', title: 'Start a query flow that reads this file' });
     private readonly compareButton = h('button', { className: 'secondary', text: 'Compare with Git…', title: 'See rows added, removed and changed since an earlier commit' });
     private readonly sqlBox = h('textarea', { className: 'sql', spellcheck: 'false', 'aria-label': 'SQL query', rows: 1 });
+    private readonly editor = new SqlEditor(this.sqlBox);
     private readonly runButton = h('button', { className: 'primary', text: 'Run', title: 'Run the query (Ctrl+Enter)' });
     private readonly status = h('span', { className: 'status', role: 'status', 'aria-live': 'polite' });
     private readonly progress = new ProgressBar('main');
@@ -77,7 +80,7 @@ class App {
     constructor(root: HTMLElement) {
         root.append(
             h('div', { className: 'toolbar' }, this.title, this.picker, this.meta, h('span', { className: 'spacer' }), this.compareButton, this.flowButton, this.exportButton),
-            h('div', { className: 'sqlbar' }, this.sqlBox, h('div', { className: 'run' }, this.runButton, this.status)),
+            h('div', { className: 'sqlbar' }, this.editor.element, h('div', { className: 'run' }, this.runButton, this.status)),
             this.progress.element,
             this.chips,
             this.message,
@@ -219,8 +222,11 @@ class App {
     }
 
     private fitSqlBox() {
-        const lines = this.sqlBox.value.split('\n').length;
-        this.sqlBox.rows = Math.min(12, Math.max(1, lines));
+        const box = this.sqlBox;
+        box.rows = Math.min(MAX_SQL_ROWS, Math.max(1, box.value.split('\n').length));
+        // Long lines wrap
+        while (box.rows < MAX_SQL_ROWS && box.scrollHeight > box.clientHeight) { box.rows++; }
+        this.editor.refresh();
     }
 
     private save() {

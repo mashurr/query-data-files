@@ -4,6 +4,7 @@
 import { DataType } from '@uwdata/flechette';
 import { Column } from '../../src/shared/protocol';
 import { formatCount, h, svg } from '../shared/dom';
+import { sqlBlock } from '../shared/highlight';
 import { engine } from '../shared/rpc';
 import { ident, literal } from '../shared/sqltext';
 import { decode, formatValue, numberValue } from '../shared/values';
@@ -455,7 +456,7 @@ export class ChartView {
         const more = loaded.data.type === 'bar' && loaded.data.more ? ` · ${formatCount(loaded.data.more)} more groups not shown` : '';
         this.footer.append(
             h('summary', { text: `${formatCount(points)} point${points === 1 ? '' : 's'} from ${formatCount(rowCount)} rows${more} · Query DuckDB ran` }),
-            h('pre', { text: loaded.sql }),
+            sqlBlock(loaded.sql),
         );
         if (loaded.data.type === 'line' && loaded.data.series.length > 1) {
             this.legend.append(...loaded.data.series.map((s, i) => h('span', { className: `key series-${SERIES_COLORS[i % SERIES_COLORS.length]}`, text: s.name })));

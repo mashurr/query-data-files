@@ -4,6 +4,7 @@
 import { Column } from '../../src/shared/protocol';
 import { Aggregate, ExportFormat, JoinKind, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
 import { h } from '../shared/dom';
+import { SqlEditor } from '../shared/sqlEditor';
 import { ident } from '../shared/sqltext';
 import { kindOf } from '../data/profile';
 
@@ -211,7 +212,7 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             const area = h('textarea', { rows: 3, spellcheck: 'false', placeholder: 'amount * 1.2', 'aria-label': 'Expression' });
             area.value = step.expression;
             area.addEventListener('input', () => ctx.change(s => { if (s.type === 'formula') { s.expression = area.value; } }, typing));
-            parts.push(field('SQL expression', area, 'Any DuckDB expression, e.g. round(amount * 1.2, 2), upper(name) or order_date + INTERVAL 30 DAY. A name that already exists is replaced.'));
+            parts.push(field('SQL expression', new SqlEditor(area).element, 'Any DuckDB expression, e.g. round(amount * 1.2, 2), upper(name) or order_date + INTERVAL 30 DAY. A name that already exists is replaced.'));
             if (input?.length) {
                 const chips = h('div', { className: 'column-chips' }, ...input.slice(0, 60).map(c => {
                     const chip = h('button', { className: 'chip-button', text: c.name, title: `Insert ${c.name}` });
@@ -290,7 +291,7 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             const area = h('textarea', { rows: 8, spellcheck: 'false', 'aria-label': 'SQL' });
             area.value = step.text;
             area.addEventListener('input', () => ctx.change(s => { if (s.type === 'sql') { s.text = area.value; } }, typing));
-            parts.push(field('Query', area, 'Refer to the input step as input. The rest of the flow still becomes plain SQL around this.'));
+            parts.push(field('Query', new SqlEditor(area).element, 'Refer to the input step as input. The rest of the flow still becomes plain SQL around this.'));
             break;
         }
         case 'table':
