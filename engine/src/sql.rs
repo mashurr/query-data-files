@@ -24,6 +24,43 @@ pub fn table_label(path: &[String]) -> String {
         .join(".")
 }
 
+/// A type with every VARIANT in it replaced by JSON, or nothing if it has none. Field names
+/// that happen to be called VARIANT are quoted by DuckDB only when they need it, so a name is
+/// told apart by what follows it: a type is never followed by another word.
+pub fn json_type(duck_type: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = duck_type;
+    let mut found = false;
+    while let Some(c) = rest.chars().next() {
+        let len = if c == '"' {
+            // A quoted field name, where "" is an escaped quote
+            let mut end = 1;
+            while let Some(i) = rest[end..].find('"') {
+                end += i + 1;
+                if !rest[end..].starts_with('"') {
+                    break;
+                }
+                end += 1;
+            }
+            end
+        } else if c.is_alphanumeric() || c == '_' {
+            rest.find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (token, after) = rest.split_at(len);
+        if token == "VARIANT" && !after.starts_with(' ') {
+            out.push_str("JSON");
+            found = true;
+        } else {
+            out.push_str(token);
+        }
+        rest = after;
+    }
+    found.then_some(out)
+}
+
 /// Value of the `extension_directories` setting for one folder.
 pub fn extension_list(dir: &str) -> String {
     format!("[{}]", literal(dir))
