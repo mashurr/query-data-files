@@ -123,6 +123,11 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "queryDataFiles.updateSql",
+        "title": "Update SQL for DuckDB 2.0",
+        "category": "Query Data Files"
+      },
+      {
         "command": "queryDataFiles.newQuery",
         "title": "New SQL Query",
         "category": "Query Data Files",
@@ -195,6 +200,10 @@
         },
         {
           "command": "queryDataFiles.runQuery",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "queryDataFiles.updateSql",
           "when": "editorLangId == sql"
         }
       ],

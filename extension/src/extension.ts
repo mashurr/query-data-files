@@ -36,6 +36,10 @@ export function activate(context: vscode.ExtensionContext) {
         files,
         vscode.window.registerTreeDataProvider('queryDataFiles.files', files),
         vscode.commands.registerCommand('queryDataFiles.runQuery', () => runner.run(vscode.window.activeTextEditor)),
+        vscode.commands.registerCommand('queryDataFiles.updateSql', async () => {
+            const document = vscode.window.activeTextEditor?.document;
+            if (document) { await runner.update(document); }
+        }),
         vscode.commands.registerCommand('queryDataFiles.refreshFiles', () => files.refresh()),
         vscode.commands.registerCommand('queryDataFiles.newQuery', async (node?: Node) => {
             const content = node?.kind === 'file' ? starterQuery(node.uri)

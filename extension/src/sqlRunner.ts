@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { DataView } from './dataView';
 import { Engine } from './engine';
+import { describeUpdate, updateSql } from './shared/oldSql';
 
 /** Runs SQL from .sql files into a results view beside the editor, one view per file */
 export class SqlRunner implements vscode.Disposable {
@@ -40,7 +41,7 @@ export class SqlRunner implements vscode.Disposable {
                 { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
                 { enableScripts: true, retainContextWhenHidden: true });
             const folder = document.uri.scheme === 'file' ? vscode.Uri.file(path.dirname(document.uri.fsPath)) : undefined;
-            const view = new DataView(this.context, this.engine, panel.webview, { kind: 'sql', title, sql: last, setup, folder });
+            const view = new DataView(this.context, this.engine, panel.webview, { kind: 'sql', title, sql: last, setup, folder, update: () => this.updateAndRun(document.uri) });
             open = { panel, view };
             this.views.set(key, open);
             panel.onDidDispose(() => {
@@ -52,6 +53,26 @@ export class SqlRunner implements vscode.Disposable {
         open.panel.title = title;
         open.panel.reveal(undefined, true);
         await open.view.run(last, title, setup);
+    }
+
+    /** Rewrites a .sql file written for DuckDB 1.x, as an edit that can be undone */
+    async update(document: vscode.TextDocument): Promise<void> {
+        const updated = updateSql(document.getText());
+        if (updated.edits.length) {
+            const edit = new vscode.WorkspaceEdit();
+            // Small edits leave the cursor in its statement
+            for (const { start, end, text } of updated.edits) { edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), text); }
+            await vscode.workspace.applyEdit(edit);
+        }
+        vscode.window.showInformationMessage(describeUpdate(updated));
+    }
+
+    /** From the results of a query that failed for being old */
+    private async updateAndRun(uri: vscode.Uri) {
+        const document = await vscode.workspace.openTextDocument(uri);
+        const editor = await vscode.window.showTextDocument(document, vscode.window.visibleTextEditors.find(e => e.document === document)?.viewColumn ?? vscode.ViewColumn.One);
+        await this.update(document);
+        await this.run(editor);
     }
 
     dispose() {

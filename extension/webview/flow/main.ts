@@ -385,7 +385,7 @@ class FlowApp {
         this.note.textContent = `${this.flow.steps.length} step${this.flow.steps.length === 1 ? '' : 's'}${errors ? ` · ${errors} with problems` : ''}`;
         // Someone typing in a setting keeps the field, its cursor and its suggestions
         if (!keepInspector || !this.inspectorHost.contains(document.activeElement)) { this.drawInspector(); }
-        else { showProblem(this.inspectorHost, this.inspectorProblem()); }
+        else { showProblem(this.inspectorHost, this.inspectorProblem(), this.step(this.selected), (update, options) => { const step = this.step(this.selected); if (step) { this.commit(() => update(step), options); } }); }
     }
 
     private inspectorProblem(): string | undefined {
