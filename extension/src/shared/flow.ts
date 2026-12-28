@@ -4,12 +4,16 @@
 import { tablePath } from './names';
 import { Column } from './protocol';
 
-export const FLOW_VERSION = 1;
+/** Flows with a nearest match need version 2; the others stay readable by version 0.1.0 of the extension */
+export const FLOW_VERSION = 2;
 
 export type Op = '=' | '!=' | '>' | '>=' | '<' | '<=' | 'contains' | 'starts with' | 'ends with' | 'in' | 'between' | 'is null' | 'is not null';
 export type Aggregate = 'count' | 'count distinct' | 'sum' | 'avg' | 'min' | 'max' | 'median' | 'first';
 export type WindowFunction = 'row number' | 'rank' | 'running sum' | 'running count' | 'previous value' | 'next value' | 'share of total';
-export type JoinKind = 'inner' | 'left' | 'right' | 'full' | 'semi' | 'anti';
+export type JoinKind = 'inner' | 'left' | 'right' | 'full' | 'semi' | 'anti' | 'nearest';
+
+/** What makes rows of two inputs close to each other, and how many of them to keep */
+export interface Nearest { left: string; right: string; count: number; keepAll: boolean }
 export type ExportFormat = 'csv' | 'parquet' | 'json' | 'xlsx';
 
 export interface Condition { column: string; op: Op; value?: string; value2?: string }
@@ -24,7 +28,8 @@ export type StepBody =
     | { type: 'select'; columns: { column: string; as?: string }[] }
     | { type: 'formula'; name: string; expression: string }
     | { type: 'cast'; column: string; to: string }
-    | { type: 'join'; kind: JoinKind; on: { left: string; right: string }[] }
+    /** With `nearest`, `on` narrows the rows to choose from and may be empty */
+    | { type: 'join'; kind: JoinKind; on: { left: string; right: string }[]; nearest?: Nearest }
     | { type: 'union' }
     | { type: 'group'; by: string[]; aggregates: { fn: Aggregate; column?: string; as: string }[] }
     | { type: 'pivot'; on: string; fn: Aggregate; value?: string; by: string[] }
@@ -227,6 +232,14 @@ function aggregateSql(fn: Aggregate, column: string | undefined): string {
     }
 }
 
+/** How far apart two values are: numbers by their difference, dates in seconds, text by letters to change */
+function distanceSql(left: string, right: string, column: Column | undefined): string {
+    const type = column?.type ?? '';
+    if (/^(DATE|TIMESTAMP)/i.test(type)) { return `abs(epoch(${left}) - epoch(${right}))`; }
+    if (/^(VARCHAR|ENUM|UUID)/i.test(type)) { return `levenshtein(lower(${left}::VARCHAR), lower(${right}::VARCHAR))`; }
+    return `abs(${left}::DOUBLE - ${right}::DOUBLE)`;
+}
+
 /** `input` in the SQL step's text, outside strings and quoted names */
 function replaceInput(text: string, name: string): string {
     return text.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|\binput\b/gi, m => /^input$/i.test(m) ? name : m);
@@ -269,7 +282,7 @@ function stepSql(step: Step, inputs: string[], ctx: CompileContext, setup: strin
             return `SELECT * REPLACE (TRY_CAST(${q(step.column)} AS ${step.to}) AS ${q(step.column)}) FROM ${a}`;
         case 'join': {
             const on = step.on.filter(k => k.left && k.right);
-            if (!on.length) { throw new Error('Choose the columns to match'); }
+            if (!on.length && step.kind !== 'nearest') { throw new Error('Choose the columns to match'); }
             const condition = on.map(k => `l.${q(k.left)} = r.${q(k.right)}`).join(' AND ');
             if (step.kind === 'semi' || step.kind === 'anti') {
                 return `SELECT l.* FROM ${a} l ${step.kind.toUpperCase()} JOIN ${b} r ON ${condition}`;
@@ -280,9 +293,22 @@ function stepSql(step: Step, inputs: string[], ctx: CompileContext, setup: strin
             const sameKeys = new Set(on.filter(k => k.left === k.right).map(k => k.right));
             const dropped = right.filter(c => left.has(c.name)).map(c => c.name);
             const renamed = dropped.filter(n => !sameKeys.has(n) || step.kind === 'right' || step.kind === 'full');
+            const taken = new Set([...left, ...right.map(c => c.name)]);
             const rightPart = dropped.length
                 ? `r.* EXCLUDE (${dropped.map(q).join(', ')})${renamed.map(n => `, r.${q(n)} AS ${q(`${n}_right`)}`).join('')}`
                 : 'r.*';
+            if (step.kind === 'nearest') {
+                const near = step.nearest;
+                if (!near?.left || !near.right) { throw new Error('Choose the columns to compare'); }
+                const distance = distanceSql(`l.${q(near.left)}`, `r.${q(near.right)}`, ctx.columns(step.inputs[0])?.find(c => c.name === near.left));
+                const name = taken.has('match_distance') ? 'match_distance_2' : 'match_distance';
+                const count = Math.max(1, Math.floor(near.count)), join = near.keepAll ? 'LEFT JOIN' : 'JOIN';
+                if (!on.length) {
+                    return `SELECT l.*, ${rightPart}, ${distance} AS ${name}\nFROM ${a} l ${near.keepAll ? 'LEFT' : 'INNER'} JOIN ${b} r NEAREST ${count} BY DISTANCE ${distance}`;
+                }
+                // NEAREST compares every pair of rows; keys leave far fewer to compare
+                return `SELECT l.*, ${rightPart}\nFROM ${a} l ${join} LATERAL (\n    SELECT r.*, ${distance} AS ${name} FROM ${b} r\n    WHERE ${condition} AND ${distance} IS NOT NULL\n    ORDER BY ${name} LIMIT ${count}\n) r ON true`;
+            }
             return `SELECT l.*, ${rightPart} FROM ${a} l ${step.kind.toUpperCase()} JOIN ${b} r ON ${condition}`;
         }
         case 'union': return `SELECT * FROM ${a} UNION ALL BY NAME SELECT * FROM ${b}`;
@@ -423,7 +449,8 @@ export function parseFlow(text: string): { flow: FlowFile } | { error: string } 
 /** The document text: steps and layout, then the outputs' SQL */
 export function serializeFlow(flow: FlowFile): string {
     const layout = Object.entries(flow.layout).map(([id, [x, y]]) => `    ${JSON.stringify(id)}: [${Math.round(x)}, ${Math.round(y)}]`).join(',\n');
-    const body = JSON.stringify({ version: FLOW_VERSION, steps: flow.steps }, null, 2);
+    const version = flow.steps.some(s => s.type === 'join' && s.kind === 'nearest') ? FLOW_VERSION : 1;
+    const body = JSON.stringify({ version, steps: flow.steps }, null, 2);
     const outputs = JSON.stringify(flow.outputs ?? [], null, 2).replace(/\n/g, '\n  ');
     return `${body.slice(0, -2)},\n  "layout": {\n${layout}\n  },\n  "outputs": ${outputs}\n}\n`;
 }

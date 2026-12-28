@@ -2,7 +2,7 @@
 // so the choices are always columns that exist.
 
 import { Column } from '../../src/shared/protocol';
-import { Aggregate, ExportFormat, JoinKind, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
+import { Aggregate, ExportFormat, JoinKind, Nearest, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
 import { h } from '../shared/dom';
 import { SqlEditor } from '../shared/sqlEditor';
 import { SuggestBox } from '../shared/suggestBox';
@@ -115,6 +115,7 @@ function rows<T>(items: T[], render: (item: T, index: number) => HTMLElement[], 
 }
 
 const isNumber = (c: Column) => kindOf(c.type) === 'number';
+const comparable = (c: Column) => kindOf(c.type) !== 'other' && c.type !== 'BOOLEAN';
 
 /** The step's error, above the button that deletes it */
 export function showProblem(host: HTMLElement, error: string | undefined) {
@@ -244,14 +245,33 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
             parts.push(field('Keep', select([
                 ['inner', 'Rows that match on both sides'], ['left', 'All left rows, matched where possible'], ['right', 'All right rows, matched where possible'],
                 ['full', 'All rows from both sides'], ['semi', 'Left rows that have a match (no right columns)'], ['anti', 'Left rows with no match'],
-            ], step.kind, v => ctx.change(s => { if (s.type === 'join') { s.kind = v as JoinKind; } }))));
-            parts.push(h('div', { className: 'field' }, h('span', { className: 'label', text: 'Match rows where' }), rows(step.on, (k, i) => [
+                ['nearest', 'Nearest match: the closest right rows for each left row'],
+            ], step.kind, v => ctx.change(s => {
+                if (s.type !== 'join') { return; }
+                s.kind = v as JoinKind;
+                // Keys are optional for a nearest match, and an empty one would only get in the way
+                if (v === 'nearest') { s.nearest ??= { left: '', right: '', count: 1, keepAll: true }; s.on = s.on.filter(k => k.left && k.right); }
+                else if (!s.on.length) { s.on.push({ left: '', right: '' }); }
+            }))));
+            const near = step.kind === 'nearest' ? step.nearest : undefined;
+            if (near) {
+                const set = (change: (n: Nearest) => void, options?: { typing?: boolean }) => ctx.change(s => { if (s.type === 'join' && s.nearest) { change(s.nearest); } }, options);
+                parts.push(h('div', { className: 'field' }, h('span', { className: 'label', text: 'Closest by' }), h('div', { className: 'inline' },
+                    columnSelect(ctx.inputs[0], near.left, v => set(n => { n.left = v; }), comparable, 'Left column'),
+                    h('span', { className: 'equals', text: '≈' }),
+                    columnSelect(ctx.inputs[1], near.right, v => set(n => { n.right = v; }), comparable, 'Right column'))));
+                parts.push(field('Matches for each left row', number(near.count, v => set(n => { n.count = v; }, typing), 1)));
+                const keep = h('input', { type: 'checkbox', checked: near.keepAll });
+                keep.addEventListener('change', () => set(n => { n.keepAll = keep.checked; }));
+                parts.push(h('label', { className: 'field tick' }, keep, 'Keep left rows without a match'));
+            }
+            parts.push(h('div', { className: 'field' }, h('span', { className: 'label', text: near ? 'Only among rows where (optional)' : 'Match rows where' }), rows(step.on, (k, i) => [
                 columnSelect(ctx.inputs[0], k.left, v => ctx.change(s => { if (s.type === 'join') { s.on[i].left = v; } }), undefined, 'Left column'),
                 h('span', { className: 'equals', text: '=' }),
                 columnSelect(ctx.inputs[1], k.right, v => ctx.change(s => { if (s.type === 'join') { s.on[i].right = v; } }), undefined, 'Right column'),
             ], () => ctx.change(s => { if (s.type === 'join') { s.on.push({ left: '', right: '' }); } }),
             i => ctx.change(s => { if (s.type === 'join') { s.on.splice(i, 1); } }), 'Add key')));
-            parts.push(h('p', { className: 'hint', text: 'Right-hand columns named like a left-hand one get a _right suffix.' }));
+            parts.push(h('p', { className: 'hint', text: `${near ? 'match_distance is how far apart the two are: the difference for numbers, seconds for dates, letters to change for text. ' : ''}Right-hand columns named like a left-hand one get a _right suffix.` }));
             break;
         }
         case 'union':

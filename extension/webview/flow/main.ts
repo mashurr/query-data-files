@@ -810,7 +810,7 @@ function summary(step: Step): string {
         case 'select': return step.columns.length ? step.columns.map(c => c.as ? `${c.column} → ${c.as}` : c.column).join(', ') : 'No columns chosen';
         case 'formula': return `${step.name} = ${step.expression || '?'}`;
         case 'cast': return `${step.column || '?'} as ${step.to}`;
-        case 'join': return `${step.kind} · ${step.on.map(k => `${k.left || '?'} = ${k.right || '?'}`).join(', ')}`;
+        case 'join': return step.kind === 'nearest' ? `nearest · ${step.nearest?.left || '?'} ≈ ${step.nearest?.right || '?'}` : `${step.kind} · ${step.on.map(k => `${k.left || '?'} = ${k.right || '?'}`).join(', ')}`;
         case 'union': return 'Match columns by name';
         case 'group': return `${step.by.length ? `by ${step.by.join(', ')}` : 'all rows'} · ${step.aggregates.map(a => `${a.fn}${a.column ? `(${a.column})` : ''}`).join(', ')}`;
         case 'pivot': return `${step.on || '?'} values as columns · ${step.fn}${step.value ? `(${step.value})` : ''}`;
