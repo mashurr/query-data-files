@@ -3,6 +3,7 @@
 
 import { Column } from '../../src/shared/protocol';
 import { Aggregate, ExportFormat, JoinKind, Nearest, Op, STEPS, Step, WindowFunction, formatOfName } from '../../src/shared/flow';
+import { isOldSqlError, updateSql } from '../../src/shared/oldSql';
 import { h } from '../shared/dom';
 import { SqlEditor } from '../shared/sqlEditor';
 import { SuggestBox } from '../shared/suggestBox';
@@ -118,9 +119,19 @@ const isNumber = (c: Column) => kindOf(c.type) === 'number';
 const comparable = (c: Column) => kindOf(c.type) !== 'other' && c.type !== 'BOOLEAN';
 
 /** The step's error, above the button that deletes it */
-export function showProblem(host: HTMLElement, error: string | undefined) {
-    host.querySelector('pre.problem')?.remove();
-    if (error) { host.querySelector('.step-actions')?.before(h('pre', { className: 'problem', text: error })); }
+export function showProblem(host: HTMLElement, error: string | undefined, step?: Step, change?: InspectorContext['change']) {
+    host.querySelector('.step-problem')?.remove();
+    if (!error) { return; }
+    const box = h('div', { className: 'step-problem' }, h('pre', { className: 'problem', text: error }));
+    const old = step?.type === 'sql' ? step.text : step?.type === 'formula' ? step.expression : undefined;
+    if (old !== undefined && change && isOldSqlError(error) && updateSql(old).sql !== old) {
+        const update = h('button', { className: 'secondary', text: 'Update for DuckDB 2.0' });
+        update.addEventListener('click', () => change(s => {
+            if (s.type === 'sql') { s.text = updateSql(old).sql; } else if (s.type === 'formula') { s.expression = updateSql(old).sql; }
+        }));
+        box.append(update);
+    }
+    host.querySelector('.step-actions')?.before(box);
 }
 
 export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
@@ -354,7 +365,7 @@ export function renderInspector(host: HTMLElement, ctx: InspectorContext) {
     const activeIndex = active && host.contains(active) ? [...host.querySelectorAll('input, textarea, select')].indexOf(active) : -1;
     const cursor = active && 'selectionStart' in active && active.type !== 'number' && active.type !== 'checkbox' ? [active.selectionStart, active.selectionEnd] : null;
     host.replaceChildren(...parts.filter((p): p is HTMLElement => !!p));
-    showProblem(host, ctx.error);
+    showProblem(host, ctx.error, step, ctx.change);
     if (activeIndex >= 0) {
         const again = host.querySelectorAll('input, textarea, select')[activeIndex] as HTMLInputElement | undefined;
         again?.focus();

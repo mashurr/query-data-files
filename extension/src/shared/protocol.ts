@@ -81,6 +81,8 @@ export type ViewMessage =
     | { type: 'copy'; text: string; what: string }
     | { type: 'newFlow' }
     | { type: 'compare' }
+    /** Rewrite the .sql file behind these results for DuckDB 2.0 and run it again */
+    | { type: 'updateSql' }
     /** A query finished; it joins the file's history */
     | { type: 'ran'; entry: HistoryEntry }
     /** The workspace's data files, for suggestions */

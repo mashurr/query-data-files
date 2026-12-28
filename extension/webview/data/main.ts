@@ -3,6 +3,7 @@
 
 import { withEntry } from '../../src/shared/history';
 import { tablePath } from '../../src/shared/names';
+import { isOldSqlError, updateSql } from '../../src/shared/oldSql';
 import { Column, EngineError, HistoryEntry, HostMessage, OpenedFile, QueryResult } from '../../src/shared/protocol';
 import { formatCount, formatMs, h } from '../shared/dom';
 import { applyFix, explain } from '../shared/explain';
@@ -316,6 +317,16 @@ class App {
             });
             return button;
         });
+        if (isOldSqlError(error.message)) {
+            const update = h('button', { className: 'primary', text: 'Update for DuckDB 2.0' });
+            update.addEventListener('click', () => {
+                // Results of a .sql file: the file is what needs updating
+                if (this.kind === 'sql') { post({ type: 'updateSql' }); return; }
+                this.sqlBox.value = updateSql(sql).sql;
+                this.runTyped();
+            });
+            buttons.push(update);
+        }
         this.message.hidden = false;
         this.message.className = 'message error';
         this.message.replaceChildren(

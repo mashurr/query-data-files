@@ -24,7 +24,7 @@ const EXPORT_FILTERS: Record<string, Record<string, string[]>> = {
 
 export type ViewSource =
     | { kind: 'file'; uri: vscode.Uri }
-    | { kind: 'sql'; title: string; sql: string; setup?: string[]; folder?: vscode.Uri };
+    | { kind: 'sql'; title: string; sql: string; setup?: string[]; folder?: vscode.Uri; update?: () => Promise<void> };
 
 /** One table view in a webview: a data file opened as `this`, or the results of a .sql file */
 export class DataView implements EngineClient, vscode.Disposable {
@@ -128,6 +128,9 @@ export class DataView implements EngineClient, vscode.Disposable {
                 break;
             case 'ran':
                 if (this.source.kind === 'file') { addToHistory(this.context.workspaceState, this.source.uri, m.entry); }
+                break;
+            case 'updateSql':
+                if (this.source.kind === 'sql') { await this.source.update?.(); }
                 break;
             case 'files':
                 this.post({ type: 'files', rid: m.rid, files: await queryableFiles() });
