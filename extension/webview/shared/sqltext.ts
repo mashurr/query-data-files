@@ -3,9 +3,7 @@
 import { DataType, Type } from '@uwdata/flechette';
 import { formatValue } from './values';
 
-export function ident(name: string): string {
-    return /^[a-z_][a-z0-9_]*$/.test(name) && !RESERVED.has(name.toUpperCase()) ? name : `"${name.replace(/"/g, '""')}"`;
-}
+export { ident } from '../../src/shared/names';
 
 export function literal(text: string): string {
     return `'${text.replace(/'/g, '\'\'')}'`;
@@ -55,10 +53,3 @@ function lineComment(line: string): number {
     }
     return -1;
 }
-
-/** Words DuckDB won't take as a bare column name */
-const RESERVED = new Set(('ALL ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC BOTH CASE CAST CHECK COLLATE COLUMN CONSTRAINT CREATE ' +
-    'DEFAULT DEFERRABLE DESC DESCRIBE DISTINCT DO ELSE END EXCEPT FALSE FETCH FOR FOREIGN FROM GRANT GROUP HAVING IN INITIALLY ' +
-    'INTERSECT INTO LATERAL LEADING LIMIT NOT NULL OFFSET ON ONLY OR ORDER PIVOT PIVOT_LONGER PIVOT_WIDER PLACING PRIMARY QUALIFY ' +
-    'REFERENCES RETURNING SELECT SHOW SOME SUMMARIZE SYMMETRIC TABLE THEN TO TRAILING TRUE UNION UNIQUE UNPIVOT USING VARIADIC ' +
-    'WHEN WHERE WINDOW WITH').split(' '));
