@@ -15,9 +15,10 @@ import { ident, literal, trimStatement, valueLiteral } from '../shared/sqltext';
 import { Decoded, decode, formatValue } from '../shared/values';
 import { ChartSettings, ChartView, Pick } from './chart';
 import { DiffView } from './diff';
+import { edgeText, openFilter } from './filterPanel';
 import { CellRef, Grid, PAGE_ROWS } from './grid';
 import { Profile, computeProfiles, kindOf, resultTable } from './profile';
-import { Filter, Refinements, compose, describe, noRefinements } from './refine';
+import { Filter, Refinements, compose, describe, isHeaderFilter, noRefinements } from './refine';
 
 const DEFAULT_SQL = 'SELECT * FROM this';
 const COPY_ROWS = 1000;
@@ -116,6 +117,8 @@ class App {
             headerMenu: (col, x, y) => this.headerMenu(col, x, y),
             cellMenu: (cell, x, y) => this.cellMenu(cell, x, y),
             copyCell: cell => this.copyCell(cell),
+            filterMenu: (col, at) => this.filterMenu(col, at),
+            barClick: (col, bar) => this.filterToBar(col, bar),
         });
         this.runButton.addEventListener('click', () => this.running ? this.stop() : this.runTyped());
         this.sqlBox.addEventListener('keydown', e => {
@@ -426,6 +429,7 @@ class App {
             first: decoded,
             fetch: result.direct ? undefined : offset => this.fetchPage(offset),
         }, sameColumns);
+        this.grid.setFiltered(new Set(this.refine.filters.map(f => f.column)));
         this.grid.setSort(this.refine.sort ? result.columns.findIndex(c => c.name === this.refine.sort!.column) : undefined, !!this.refine.sort?.descending);
         this.meta.textContent = `${formatCount(result.rows)} row${result.rows === 1 ? '' : 's'} · ${formatCount(result.columns.length)} column${result.columns.length === 1 ? '' : 's'}`;
         this.status.textContent = `${formatMs(result.ms)}${result.truncated ? ` · first ${formatCount(decoded.rows)} rows shown` : ''}`;
@@ -563,11 +567,56 @@ class App {
         void this.run();
     }
 
+    /** A column's header holds one filter; applying another replaces it */
+    private setHeaderFilter(column: string, filter: Filter | undefined) {
+        this.refine.filters = this.refine.filters.filter(f => f.column !== column || !isHeaderFilter(f));
+        if (filter) { this.refine.filters.push(filter); }
+        void this.run();
+    }
+
+    private filterMenu(index: number, at: DOMRect) {
+        const shown = this.shown?.result;
+        const column = shown?.columns[index];
+        if (!shown || !column) { return; }
+        const current = this.refine.filters.find(f => f.column === column.name && isHeaderFilter(f));
+        // Without a filter on it, the column's values are those of the stored result; with one,
+        // the query runs again without that filter, on the connection that knows `this`
+        const stored = !current && !shown.direct && shown.name;
+        const others = { ...this.refine, sort: undefined, hidden: [], filters: this.refine.filters.filter(f => f !== current) };
+        openFilter({ left: at.left - 8, bottom: at.bottom + 4 }, {
+            column, current,
+            rows: stored ? resultTable(stored) : `(\n${trimStatement(compose(this.base, others))}\n)`,
+            load: async sql => {
+                const reply = await engine(stored ? 'filter' : 'main', 'rows', { sql });
+                return reply.ok ? decode(reply.body) : undefined;
+            },
+            apply: filter => this.setHeaderFilter(column.name, filter),
+        });
+    }
+
+    /** A click on one bar of the small chart in a header keeps the rows in it */
+    private filterToBar(index: number, bar: number) {
+        const column = this.shown?.result.columns[index];
+        const profile = this.profiles[index];
+        if (!column || !profile) { return; }
+        const base = { column: column.name, type: column.type };
+        if (profile.values) {
+            this.setHeaderFilter(column.name, { ...base, op: 'in', values: [profile.values[bar]] });
+        } else if (profile.range) {
+            const [lo, hi] = profile.range, step = (hi - lo) / profile.bars.length;
+            const text = (edge: number) => edgeText(lo + edge * step, column.type, step);
+            const last = bar === profile.bars.length - 1;
+            this.setHeaderFilter(column.name, { ...base, op: 'range', min: bar ? text(bar) : undefined, max: last ? undefined : text(bar + 1), below: !last });
+        }
+    }
+
     private headerMenu(index: number, x: number, y: number) {
         const column = this.columnName(index);
         if (!column) { return; }
         const sorted = this.refine.sort?.column === column;
         showMenu(x, y, [
+            { label: 'Filter…', run: () => this.filterMenu(index, new DOMRect(x + 8, y - 4, 0, 0)) },
+            'separator',
             { label: 'Sort Ascending', run: () => { this.refine.sort = { column, descending: false }; void this.run(); } },
             { label: 'Sort Descending', run: () => { this.refine.sort = { column, descending: true }; void this.run(); } },
             { label: 'Remove Sort', disabled: !sorted, run: () => { this.refine.sort = undefined; void this.run(); } },

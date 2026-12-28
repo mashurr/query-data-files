@@ -40,12 +40,7 @@ export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | 
         button.addEventListener('click', () => { closeMenu(); item.run(); });
         menu.append(button);
     }
-    document.body.append(menu);
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
-    menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))}px`;
-    open = menu;
-    openedAt = performance.now();
+    place(x, y, menu);
     (menu.querySelector('button:not([disabled])') as HTMLButtonElement | null)?.focus();
     menu.addEventListener('keydown', e => {
         const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
@@ -55,6 +50,22 @@ export function showMenu(x: number, y: number, items: (MenuItem | 'separator' | 
     });
 }
 
+function place(x: number, y: number, element: HTMLElement) {
+    document.body.append(element);
+    const rect = element.getBoundingClientRect();
+    element.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
+    element.style.top = `${Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))}px`;
+    open = element;
+    openedAt = performance.now();
+}
+
+/** Shows any content the way a menu is shown; choosing from its drop-downs doesn't close it */
+export function showPanel(x: number, y: number, content: HTMLElement) {
+    closeMenu();
+    content.classList.add('panel');
+    place(x, y, content);
+}
+
 window.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); } });
 window.addEventListener('mousedown', e => { if (open && !open.contains(e.target as Node)) { closeMenu(); } }, true);
-window.addEventListener('blur', () => { if (performance.now() - openedAt > BLUR_GRACE_MS) { closeMenu(); } });
+window.addEventListener('blur', () => { if (!open?.classList.contains('panel') && performance.now() - openedAt > BLUR_GRACE_MS) { closeMenu(); } });

@@ -3,7 +3,7 @@
 
 import { DataType, Type } from '@uwdata/flechette';
 import { Column } from '../../src/shared/protocol';
-import { h } from '../shared/dom';
+import { h, svg } from '../shared/dom';
 import { closeMenu } from '../shared/menu';
 import { Decoded, formatValue, isNumericType } from '../shared/values';
 import { Profile, renderProfile } from './profile';
@@ -50,6 +50,10 @@ export interface GridActions {
     headerMenu(column: number, x: number, y: number): void;
     cellMenu(cell: CellRef, x: number, y: number): void;
     copyCell(cell: CellRef): void;
+    /** Tables that can be filtered from their headers */
+    filterMenu?(column: number, at: DOMRect): void;
+    /** A bar of the small chart under a header */
+    barClick?(column: number, bar: number): void;
 }
 
 type Page = { columns: unknown[][] } | 'loading' | 'failed';
@@ -61,6 +65,7 @@ export class Grid {
     private readonly pages = new Map<number, Page>();
     private profiles: (Profile | undefined)[] = [];
     private sort: { column: number; descending: boolean } | undefined;
+    private filtered: ReadonlySet<string> = new Set();
     private selected: { row: number; column: number } | undefined;
     private frame = 0;
     private fallback = 0;
@@ -89,6 +94,13 @@ export class Grid {
             if (col === undefined) { return; }
             e.preventDefault();
             this.actions.headerMenu(col, e.clientX, e.clientY);
+        });
+        this.header.addEventListener('mousedown', e => {
+            const bar = (e.target as Element).closest<SVGElement>('[data-bar]')?.dataset.bar;
+            const col = this.headerColumn(e.target);
+            if (bar === undefined || col === undefined || e.button !== 0) { return; }
+            e.preventDefault();
+            this.actions.barClick?.(col, Number(bar));
         });
         scroller.addEventListener('keydown', e => this.key(e));
     }
@@ -123,6 +135,12 @@ export class Grid {
 
     setSort(column: number | undefined, descending: boolean) {
         this.sort = column === undefined ? undefined : { column, descending };
+        this.paintHeader();
+    }
+
+    /** Marks the columns that have a filter */
+    setFiltered(names: ReadonlySet<string>) {
+        this.filtered = names;
         this.paintHeader();
     }
 
@@ -255,7 +273,8 @@ export class Grid {
                 role: 'columnheader', 'data-col': i,
                 style: `left:${this.offsets[i]}px;width:${this.widths[i]}px`,
             }, title, h('span', { className: 'htype', text: col.type }));
-            if (this.showProfiles) { cell.append(renderProfile(this.profiles[i], this.widths[i])); }
+            if (this.actions.filterMenu) { cell.append(this.filterButton(col.name, i)); }
+            if (this.showProfiles) { cell.append(renderProfile(this.profiles[i], this.widths[i], !!this.actions.barClick)); }
             const grip = h('span', { className: 'resize', title: 'Drag to resize' });
             grip.addEventListener('mousedown', e => this.startResize(e, i));
             grip.addEventListener('dblclick', () => this.fitColumn(i));
@@ -263,6 +282,18 @@ export class Grid {
             cells.push(cell);
         }
         this.header.replaceChildren(...cells);
+    }
+
+    private filterButton(name: string, column: number): HTMLElement {
+        const on = this.filtered.has(name);
+        const icon = svg('svg', { viewBox: '0 0 14 14', width: 12, height: 12, 'aria-hidden': 'true' });
+        icon.append(svg('path', { d: 'M1.5 2.5h11L8.4 7.3v4.2l-2.8-1.4V7.3z' }));
+        const button = h('button', { className: `hfilter${on ? ' on' : ''}`, title: `Filter ${name}`, 'aria-label': `Filter ${name}`, 'aria-pressed': String(on) });
+        button.append(icon);
+        // On press, like sorting: the header can redraw before the release
+        button.addEventListener('mousedown', e => { if (e.button === 0) { e.preventDefault(); e.stopPropagation(); this.actions.filterMenu!(column, button.getBoundingClientRect()); } });
+        button.addEventListener('click', e => { if (e.detail === 0) { this.actions.filterMenu!(column, button.getBoundingClientRect()); } });
+        return button;
     }
 
     private paintBody() {

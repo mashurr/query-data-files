@@ -21,6 +21,9 @@ export interface Profile {
     approximate: boolean;
     kind: 'number' | 'time' | 'text' | 'other';
     bars: number[];
+    /** What the bars cover, to filter to one of them: numbers or epoch seconds, or the values themselves */
+    range?: [number, number];
+    values?: string[];
     /** Hover text: range for numbers and times, top values for text */
     detail: string;
     sampled: boolean;
@@ -66,7 +69,7 @@ export async function computeProfiles(table: string, columns: Column[], rows: nu
         if (c.kind === 'number' || c.kind === 'time') {
             const x = c.kind === 'time' ? `epoch(${c.q})` : `${c.q}::DOUBLE`;
             branches.push(`(SELECT ${c.i} AS i, CASE WHEN hi = lo THEN 0 ELSE least(${BINS - 1}, floor((x - lo) * ${BINS} / (hi - lo)))::INTEGER END AS b,
-                NULL::VARCHAR AS v, count(*)::BIGINT AS n
+                lo || ' ' || hi AS v, count(*)::BIGINT AS n
                 FROM (SELECT ${x} AS x FROM src WHERE ${c.q} IS NOT NULL AND isfinite(${x})),
                      (SELECT min(${x}) AS lo, max(${x}) AS hi FROM src WHERE ${c.q} IS NOT NULL AND isfinite(${x}))
                 GROUP BY ALL)`);
@@ -98,10 +101,12 @@ export async function computeProfiles(table: string, columns: Column[], rows: nu
         const distinctValue = first(s, `d${c.i}`);
         const list = bins.get(c.i) ?? [];
         let bars: number[] = [];
+        let range: [number, number] | undefined;
         let detail = '';
         if (c.kind === 'number' || c.kind === 'time') {
             bars = new Array(BINS).fill(0);
             for (const bin of list) { if (bin.b !== null) { bars[bin.b] += bin.n; } }
+            if (list[0]?.v) { range = list[0].v.split(' ').map(Number) as [number, number]; }
             const lo = first(s, `lo${c.i}`), hi = first(s, `hi${c.i}`);
             if (lo !== null && lo !== undefined) { detail = lo === hi ? `${lo}` : `${lo} to ${hi}`; }
         } else if (c.kind === 'text') {
@@ -116,6 +121,8 @@ export async function computeProfiles(table: string, columns: Column[], rows: nu
             approximate: !exact,
             kind: c.kind,
             bars,
+            range,
+            values: c.kind === 'text' ? list.map(b => b.v ?? '') : undefined,
             detail,
             sampled,
         };
@@ -124,7 +131,7 @@ export async function computeProfiles(table: string, columns: Column[], rows: nu
 
 const BAR_HEIGHT = 18;
 
-export function renderProfile(profile: Profile | undefined, width: number): HTMLElement {
+export function renderProfile(profile: Profile | undefined, width: number, clickable = false): HTMLElement {
     const box = h('div', { className: 'prof' });
     if (!profile) {
         box.classList.add('loading');
@@ -142,6 +149,8 @@ export function renderProfile(profile: Profile | undefined, width: number): HTML
                 x: (i * slot + 0.5).toFixed(1), y: (BAR_HEIGHT - bh).toFixed(1),
                 width: Math.max(0.8, slot - 1.2).toFixed(1), height: bh.toFixed(1),
             }));
+            // The whole height can be clicked, however low the bar
+            if (n && clickable) { chart.append(svg('rect', { class: 'hit', 'data-bar': i, x: (i * slot).toFixed(1), y: 0, width: slot.toFixed(1), height: BAR_HEIGHT })); }
         });
     }
     box.append(chart);
