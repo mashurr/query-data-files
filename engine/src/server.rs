@@ -18,7 +18,7 @@ use duckdb::{Config, Connection, InterruptHandle};
 use serde_json::{Value, json};
 
 use crate::protocol::{Frame, read_frame, write_frame};
-use crate::sql::{check_user_statement, ident, literal, safe_name, trim_statement};
+use crate::sql::{check_user_statement, extension_list, ident, literal, safe_name, trim_statement};
 use crate::xlsx;
 
 const PAGE_SIZE: usize = 200;
@@ -158,7 +158,7 @@ fn init(params: &Value) -> Result<(Connection, Value), String> {
         .map_err(|e| message(&e))?;
     if !extension_dir.is_empty() {
         config = config
-            .with("extension_directory", &extension_dir)
+            .with("extension_directories", extension_list(&extension_dir))
             .map_err(|e| message(&e))?;
     }
     let conn = Connection::open_in_memory_with_flags(config).map_err(|e| message(&e))?;
@@ -277,7 +277,10 @@ impl From<duckdb::Error> for Failure {
                  columns, or aggregate before sorting."
             );
         }
-        if text.starts_with("Missing Extension Error") {
+        if text.contains("Deprecated lambda arrow") {
+            text = "This query writes a lambda as x -> x + 1, which DuckDB 2.0 no longer reads. Write it as lambda x: x + 1.".into();
+        }
+        if text.starts_with("Missing Extension Error") || is_remote_file(&text) {
             text = "This needs a DuckDB extension that Query Data Files doesn't include. It reads local files: \
                     CSV, TSV, Parquet, JSON, Excel, SQLite and DuckDB."
                 .into();
@@ -287,6 +290,13 @@ impl From<duckdb::Error> for Failure {
             message: text,
         }
     }
+}
+
+/// DuckDB's lockdown refuses web and cloud paths as if they were files outside the workspace
+fn is_remote_file(text: &str) -> bool {
+    text.strip_prefix("Permission Error: Cannot access file \"")
+        .and_then(|rest| rest.split('"').next())
+        .is_some_and(|path| path.contains("://"))
 }
 
 fn bad_request(message: impl Into<String>) -> Failure {
@@ -583,6 +593,7 @@ fn arrow_ipc(
     let mut count = 0usize;
     let mut truncated = false;
     for batch in arrow {
+        let batch = batch?;
         let remaining = limit - count;
         if remaining == 0 {
             truncated = batch.num_rows() > 0;

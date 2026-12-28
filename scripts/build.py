@@ -16,14 +16,14 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
-import zipfile
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / 'engine'
 EXTENSION = ROOT / 'extension'
-DUCKDB = 'v1.5.5'
+DUCKDB = 'v2.0.1'
 TOOLCHAIN = {'rust': '1.98.0', 'zig': '0.16.0', 'cargo-zigbuild': '0.23.4'}
 EXTENSIONS = ['sqlite_scanner', 'excel']
 DOWNLOADS = pathlib.Path.home() / '.cache' / 'qdf-release' / 'downloads'
@@ -32,11 +32,9 @@ DOWNLOADS = pathlib.Path.home() / '.cache' / 'qdf-release' / 'downloads'
 @dataclass(frozen=True)
 class Target:
     rust: str
-    library_zip: str
+    archive: str
     library: str
     platform: str
-    # macOS ships one library for both CPUs; each package keeps only its own
-    thin: str | None = None
 
     @property
     def executable(self) -> str:
@@ -45,33 +43,34 @@ class Target:
 
 TARGETS = {
     # glibc 2.25 is the newest version DuckDB's own Linux library needs
-    'linux-x64': Target('x86_64-unknown-linux-gnu.2.25', 'libduckdb-linux-amd64.zip', 'libduckdb.so', 'linux_amd64'),
-    'linux-arm64': Target('aarch64-unknown-linux-gnu.2.25', 'libduckdb-linux-arm64.zip', 'libduckdb.so', 'linux_arm64'),
-    'darwin-x64': Target('x86_64-apple-darwin', 'libduckdb-osx-universal.zip', 'libduckdb.dylib', 'osx_amd64', 'x86_64'),
-    'darwin-arm64': Target('aarch64-apple-darwin', 'libduckdb-osx-universal.zip', 'libduckdb.dylib', 'osx_arm64', 'arm64'),
-    'win32-x64': Target('x86_64-pc-windows-gnu', 'libduckdb-windows-amd64.zip', 'duckdb.dll', 'windows_amd64'),
-    'win32-arm64': Target('aarch64-pc-windows-gnullvm', 'libduckdb-windows-arm64.zip', 'duckdb.dll', 'windows_arm64'),
+    'linux-x64': Target('x86_64-unknown-linux-gnu.2.25', 'duckdb-shared-libs-linux-amd64.tar.gz', 'libduckdb.so', 'linux_amd64'),
+    'linux-arm64': Target('aarch64-unknown-linux-gnu.2.25', 'duckdb-shared-libs-linux-arm64.tar.gz', 'libduckdb.so', 'linux_arm64'),
+    'darwin-x64': Target('x86_64-apple-darwin', 'duckdb-shared-libs-osx-amd64.tar.gz', 'libduckdb.dylib', 'osx_amd64'),
+    'darwin-arm64': Target('aarch64-apple-darwin', 'duckdb-shared-libs-osx-arm64.tar.gz', 'libduckdb.dylib', 'osx_arm64'),
+    'win32-x64': Target('x86_64-pc-windows-gnu', 'duckdb-shared-libs-windows-amd64.tar.gz', 'duckdb.dll', 'windows_amd64'),
+    'win32-arm64': Target('aarch64-pc-windows-gnullvm', 'duckdb-shared-libs-windows-arm64.tar.gz', 'duckdb.dll', 'windows_arm64'),
 }
 
 # Checked on every build; a change upstream stops the build instead of shipping something new
 SHA256 = {
-    'libduckdb-linux-amd64.zip': '1fb8ce388157d84a25abe685a8a2520bf00c00321821968e4bb398fd766e7abb',
-    'libduckdb-linux-arm64.zip': 'abe4f6f005ee0b448a058322f4263584b4bd1b6faf7ab4637b79eeaf978f8e9c',
-    'libduckdb-osx-universal.zip': '7b5b8915cc382d0708636fe6385c0cdad5a61c9ff8ba2638b3e2141640783155',
-    'libduckdb-windows-amd64.zip': '8375eb1fcf2212e8a0817950354815d4dde9dd383c2d9fa7b8975b71e278c1bd',
-    'libduckdb-windows-arm64.zip': '006f8df62957f640a100d673432a5b6f9a7002662822a4567ed06a436ee1d801',
-    'linux_amd64-excel.duckdb_extension.gz': '74a67c4a8b2571bf2933a5bdc3ac01712906bf4a4b5e651346702e941ea3581c',
-    'linux_amd64-sqlite_scanner.duckdb_extension.gz': '01292812092200c2d0b76324df9568d336ddaa5a198e7cc8fed124e84088e14e',
-    'linux_arm64-excel.duckdb_extension.gz': '039c1e3461b66569db9c93527a60e8c25dc0a90aa3a81b28467c3a4c32d49e18',
-    'linux_arm64-sqlite_scanner.duckdb_extension.gz': '59e3d3197d8767e51c3df10157d4423f4df58f97d85ffe0eb0bf752325f76641',
-    'osx_amd64-excel.duckdb_extension.gz': '1d2bd5aed588f49a9b6a571a258749b555b72ab1993957fb3cb0cb7b0e47714f',
-    'osx_amd64-sqlite_scanner.duckdb_extension.gz': '1b96e4ac03a4394708166f75236614a80fd1f9ab810fb3f35ea7aa5a9a833501',
-    'osx_arm64-excel.duckdb_extension.gz': '1167dd3d36ad7747413655d8f415c425132b8970ddcfb3bb08e12ddb58364938',
-    'osx_arm64-sqlite_scanner.duckdb_extension.gz': 'd7514249b0cce24bb63856b4c752a889ef2f739c6fd821109988e4e13afd7058',
-    'windows_amd64-excel.duckdb_extension.gz': 'a50d8bbb8d37b036ea7366206c082dc8b90f4f902f7d5799f028bc07d41a995d',
-    'windows_amd64-sqlite_scanner.duckdb_extension.gz': 'b6139c7f3b40a1b3ba5ef605e4590eda4a55e4e8deefc8182a2644e4a5797f69',
-    'windows_arm64-excel.duckdb_extension.gz': '83f4ddb879e05d4afe41b329d00d53e71cb0b853539dd669dab6504acbb012e1',
-    'windows_arm64-sqlite_scanner.duckdb_extension.gz': 'e2f0d414feb7597540e843c29201b7a8dd427b24286a30ba31b47e0e012ece16',
+    'duckdb-shared-libs-linux-amd64.tar.gz': 'e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e',
+    'duckdb-shared-libs-linux-arm64.tar.gz': '811e8b4d0226f5e531f583aadc798070ffb33b350e3823be563a2ebeb2c68593',
+    'duckdb-shared-libs-osx-amd64.tar.gz': 'e12f174ef01575590ec6e27a5d475308680a9e15292691623d9848c0fc5a9ba8',
+    'duckdb-shared-libs-osx-arm64.tar.gz': 'd71e4800350f1135bc3f80a2e5cbcc01e199ca03759edf5a376db308b514b341',
+    'duckdb-shared-libs-windows-amd64.tar.gz': 'd51f23831423b82418ee1d5bae324484f9fbe4a2c2424fa5b6be3392453c62ce',
+    'duckdb-shared-libs-windows-arm64.tar.gz': '8b5a2b23f78f96bcf8b22204629f02f6b49e08383717338c6b5f951874d1f09e',
+    'linux_amd64-excel.duckdb_extension.gz': 'd4506dfb3e737625a26e8c83da66916801c3f962729cf7736ed0b5603ff5283d',
+    'linux_amd64-sqlite_scanner.duckdb_extension.gz': '20f413e16c630fc20c3317877babcd43affaf0c80d6808f96919f29dcd924a3c',
+    'linux_arm64-excel.duckdb_extension.gz': 'b356be75abe1073f091d9f95ac944615ed942992618711155c4153b67d11a275',
+    'linux_arm64-sqlite_scanner.duckdb_extension.gz': '2f9dfc6bdb5d444c0dddd79a069e37eb9b3f3007119af07d84d74f9f33b905ce',
+    'osx_amd64-excel.duckdb_extension.gz': '022c22d255ab0a07b019b001088ebcae8496be0d2af92145b40d529df476a373',
+    'osx_amd64-sqlite_scanner.duckdb_extension.gz': 'cf9829d03f84e23231a6aa8b34c65caf486734b43e6356780e6b2e517e7d4f94',
+    'osx_arm64-excel.duckdb_extension.gz': '063caee65b4e4347e84deb1f701cb3334935610eedc2ca3e531a06bba182e5f4',
+    'osx_arm64-sqlite_scanner.duckdb_extension.gz': '6cd6e6971755bd5f3dcd72b0e6b4334f4d54895c4c0f888f7b92c75c06a23e07',
+    'windows_amd64-excel.duckdb_extension.gz': '6cd110ca05b5192e42e7faca4e94aec517befac782af5c8a5823661943b68b9d',
+    'windows_amd64-sqlite_scanner.duckdb_extension.gz': '3be59ae31cd2733694004fc2d3e8f04f74fb70c5de7c274849f5256509b86597',
+    'windows_arm64-excel.duckdb_extension.gz': '3b39ff400f8f2038db0757c7024f98c78a5d93d56846d75721ed04156110a5e0',
+    'windows_arm64-sqlite_scanner.duckdb_extension.gz': '1fcadcba1ab86f61b8a5196beadf88c2b8f29b9dd19c680be8ea2e4b6b4d8cf9',
 }
 
 # chrono (via arrow) links CoreFoundation for local time zones, which the engine never
@@ -108,7 +107,7 @@ def run(*args, **kwargs) -> str:
 def download(name: str, url: str) -> pathlib.Path:
     """A pinned download, cached between builds"""
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
-    path = DOWNLOADS / name
+    path = DOWNLOADS / f'{DUCKDB}-{name}'
     if not path.exists():
         print(f'Downloading {url}', flush=True)
         partial = path.with_suffix(path.suffix + '.part')
@@ -123,18 +122,13 @@ def download(name: str, url: str) -> pathlib.Path:
 
 def library(target: Target, into: pathlib.Path) -> pathlib.Path:
     """DuckDB's prebuilt library for a target, plus the headers the Rust crate links with"""
-    archive = download(target.library_zip, f'https://github.com/duckdb/duckdb/releases/download/{DUCKDB}/{target.library_zip}')
+    archive = download(target.archive, f'https://github.com/duckdb/duckdb/releases/download/{DUCKDB}/{target.archive}')
     into.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as z:
-        for member in z.namelist():
+    with tarfile.open(archive) as tar:
+        for member in tar.getnames():
             if member.endswith(('.h', '.lib')) or member == target.library:
-                z.extract(member, into)
-    lib = into / target.library
-    if target.thin:
-        thin = into / f'{target.library}.thin'
-        subprocess.run(['llvm-lipo', str(lib), '-thin', target.thin, '-output', str(thin)], check=True)
-        thin.replace(lib)
-    return lib
+                tar.extract(member, into, filter='data')
+    return into / target.library
 
 
 def extensions(target: Target, into: pathlib.Path) -> list[pathlib.Path]:

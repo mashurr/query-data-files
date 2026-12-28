@@ -9,6 +9,11 @@ pub fn ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 
+/// Value of the `extension_directories` setting for one folder.
+pub fn extension_list(dir: &str) -> String {
+    format!("[{}]", literal(dir))
+}
+
 /// Lowercase identifier made of letters, digits and underscores, never starting with a digit.
 pub fn safe_name(value: &str) -> String {
     let mut out: String = value
